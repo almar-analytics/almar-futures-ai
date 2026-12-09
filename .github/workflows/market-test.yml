@@ -1,0 +1,45 @@
+name: Market Test
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test indicators
+        run: python3 bot.py --self-test
+      - name: Test Telegram delivery
+        run: |
+          python3 - <<'PY'
+          import bot
+          if not bot.TOKEN or not bot.CHAT:
+              raise SystemExit("Missing Telegram secrets")
+          bot.send("ALMAR FUTURES AI — Telegram подключён. Начинаю тест рыночных данных.")
+          print("Telegram delivery OK")
+          PY
+      - name: Test Binance futures data and deliver analysis
+        run: |
+          python3 - <<'PY'
+          import bot
+          errors = []
+          for symbol in bot.SYMBOLS:
+              try:
+                  side, message, _ = bot.analyze(symbol.strip().upper())
+                  bot.send("ALMAR FUTURES AI | ТЕСТ\n\n" + message + "\n\nЭкспериментальная стратегия, не торговая команда.")
+                  print(symbol + ": OK")
+              except Exception as exc:
+                  detail = str(exc) if isinstance(exc, (ValueError, RuntimeError)) else type(exc).__name__
+                  errors.append(symbol + ": " + detail)
+          if errors:
+              for error in errors:
+                  print(error)
+              bot.send("Тест данных: ошибки\n" + "\n".join(errors))
+              raise SystemExit("Market data or delivery test failed")
+          bot.send("Тест завершён: все четыре пары обработаны.")
+          PY
