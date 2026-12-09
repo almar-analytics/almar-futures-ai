@@ -117,9 +117,9 @@ def analyze(symbol):
             guard = f"Последняя цена при проверке: {live:.8g} USDT. Цена исполнения может отличаться."
     stamp = datetime.fromtimestamp((rows[-1][6]+1)/1000,timezone.utc).astimezone(timezone(timedelta(hours=5))).strftime("%d.%m %H:%M UTC+5")
     labels = {
-        "LONG": "🟢 Возможный LONG — сценарий роста",
-        "SHORT": "🔴 Возможный SHORT — сценарий падения",
-        "WAIT": "⚪ ЖДАТЬ — вход не подтверждён"
+        "LONG": "🟢 LONG — возможный вход на рост",
+        "SHORT": "🔴 SHORT — возможный вход на падение",
+        "WAIT": "⚪ ЖДАТЬ — пока не входить"
     }
     if trend_up:
         trend = "Основной тренд восходящий."
@@ -142,7 +142,7 @@ def analyze(symbol):
     volume = "Объём подтверждает движение." if a["vol"] >= 1.2 else "Объём недостаточен для подтверждения по нашей стратегии."
     names = ["согласованный тренд 1ч и 4ч", "направление цены на 15 мин", "подходящий RSI", "импульс MACD", "достаточный объём", "цена не за внешней полосой Bollinger"]
     pair = symbol[:-4]+"/USDT" if symbol.endswith("USDT") else symbol
-    out = f"{pair}\n{labels[side]}\n\nЦена закрытия: {p:.8g} USDT\nСвеча закрылась: {stamp}\n\nПочему:\n• {trend}\n• {impulse}\n• {momentum} (RSI {a['rsi']:.1f})\n• {volume} ({a['vol']:.2f}x от среднего)\n\nУсловия стратегии: LONG {sum(long)}/6 | SHORT {sum(short)}/6"
+    out = f"{labels[side]}\n{pair}\n\nЦена закрытия: {p:.8g} USDT\nСвеча закрылась: {stamp}\n\nПочему:\n• {trend}\n• {impulse}\n• {momentum} (RSI {a['rsi']:.1f})\n• {volume} ({a['vol']:.2f}x от среднего)\n\nУсловия стратегии: LONG {sum(long)}/6 | SHORT {sum(short)}/6"
     if side == "WAIT":
         if guard and (all(long) or all(short)):
             out += "\nУсловия совпали, но проверка актуальности не пройдена."
@@ -160,7 +160,7 @@ def analyze(symbol):
         out += f"\n\nПлан виртуальной сделки:\nВход (цена свечи): {p:.8g}\nStop Loss (ограничение убытка): {p-sign*risk:.8g}\nTake Profit 1 (цель): {p+sign*2*risk:.8g}\nTake Profit 2 (цель): {p+sign*3*risk:.8g}\nРиск/цель: 1:2 / 1:3 до комиссий.\n\nИтог: все условия совпали; можно проверить сценарий на демо, не на реальных деньгах."
     else:
         side = "WAIT"
-        out = f"{pair}\n⚪ ЖДАТЬ — невозможно рассчитать риск."
+        out = f"⚪ ЖДАТЬ — невозможно рассчитать риск.\n{pair}"
     if guard:
         out += "\n\n" + guard
     return side,out,rows[-1][6]
