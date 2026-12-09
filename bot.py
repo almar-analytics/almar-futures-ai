@@ -9,7 +9,7 @@ import urllib.parse
 import urllib.error
 from datetime import datetime, timezone
 
-SYMBOLS = os.getenv("SYMBOLS", "BTCUSDT,ETHUSDT,SOLUSDT").split(",")
+SYMBOLS = os.getenv("SYMBOLS", "BTCUSDT,ETHUSDT,SOLUSDT,TRUMPUSDT").split(",")
 BASE = "https://fapi.binance.com"
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 CHAT = os.getenv("TELEGRAM_CHAT_ID", "")
