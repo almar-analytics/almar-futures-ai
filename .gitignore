@@ -1,0 +1,5 @@
+signal_journal.json
+signal_journal.tmp
+*.log
+__pycache__/
+.env
