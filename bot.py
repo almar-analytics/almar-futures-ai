@@ -7,7 +7,7 @@ import statistics as st
 import urllib.request
 import urllib.parse
 import urllib.error
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 SYMBOLS = os.getenv("SYMBOLS", "BTCUSDT,ETHUSDT,SOLUSDT,TRUMPUSDT").split(",")
 BASE = "https://fapi.binance.com"
@@ -102,12 +102,50 @@ def analyze(symbol):
     long = [trend_up,p>a["e20"]>a["e50"],50<=a["rsi"]<=68,a["macd"]>0,a["vol"]>=1.2,p<a["bb_high"]]
     short = [trend_down,p<a["e20"]<a["e50"],32<=a["rsi"]<=50,a["macd"]<0,a["vol"]>=1.2,p>a["bb_low"]]
     side = "LONG" if all(long) else "SHORT" if all(short) else "WAIT"
-    stamp = datetime.fromtimestamp(rows[-1][6]/1000,timezone.utc).strftime("%d.%m %H:%M UTC")
-    out = f"{symbol} | {side}\nСвеча: {stamp}\nЦена закрытия: {p:.8g}\nRSI: {a['rsi']:.1f} | MACD hist: {a['macd']:.5g}\nОбъём: {a['vol']:.2f}x\nLONG {sum(long)}/6 | SHORT {sum(short)}/6"
-    if side != "WAIT" and a["atr"]>0:
+    stamp = datetime.fromtimestamp((rows[-1][6]+1)/1000,timezone.utc).astimezone(timezone(timedelta(hours=5))).strftime("%d.%m %H:%M UTC+5")
+    labels = {
+        "LONG": "🟢 Возможный LONG — сценарий роста",
+        "SHORT": "🔴 Возможный SHORT — сценарий падения",
+        "WAIT": "⚪ ЖДАТЬ — вход не подтверждён"
+    }
+    if trend_up:
+        trend = "Основной тренд восходящий."
+    elif trend_down:
+        trend = "Основной тренд нисходящий."
+    else:
+        trend = "На графиках 1 и 4 часа нет согласованного тренда."
+    if a["macd"] > 0:
+        impulse = "Импульс больше направлен вверх."
+    elif a["macd"] < 0:
+        impulse = "Импульс больше направлен вниз."
+    else:
+        impulse = "Выраженного импульса нет."
+    if a["rsi"] >= 70:
+        momentum = "Цена могла вырасти слишком быстро; возможен откат."
+    elif a["rsi"] <= 30:
+        momentum = "Цена могла упасть слишком быстро; возможен отскок."
+    else:
+        momentum = "Нет выраженной перекупленности или перепроданности."
+    volume = "Объём подтверждает движение." if a["vol"] >= 1.2 else "Объём недостаточен для подтверждения по нашей стратегии."
+    names = ["согласованный тренд 1ч и 4ч", "направление цены на 15 мин", "подходящий RSI", "импульс MACD", "достаточный объём", "цена не за внешней полосой Bollinger"]
+    pair = symbol[:-4]+"/USDT" if symbol.endswith("USDT") else symbol
+    out = f"{pair}\n{labels[side]}\n\nЦена закрытия: {p:.8g} USDT\nСвеча закрылась: {stamp}\n\nПочему:\n• {trend}\n• {impulse}\n• {momentum} (RSI {a['rsi']:.1f})\n• {volume} ({a['vol']:.2f}x от среднего)\n\nУсловия стратегии: LONG {sum(long)}/6 | SHORT {sum(short)}/6"
+    if side == "WAIT":
+        if sum(long) == sum(short):
+            out += "\nПреимущество по числу условий отсутствует."
+        else:
+            bias = "LONG" if sum(long)>sum(short) else "SHORT"
+            checks = long if bias=="LONG" else short
+            missing = [name for name, ok in zip(names, checks) if not ok]
+            out += "\nБольше условий за "+bias+", но это не сигнал входа.\nНе хватает: "+", ".join(missing)+"."
+        out += "\n\nИтог: пропустить вход по этой стратегии и дождаться нового анализа."
+    elif a["atr"] > 0:
         risk = 1.5*a["atr"]
         sign = 1 if side=="LONG" else -1
-        out += f"\nМодельный вход: {p:.8g}\nSL: {p-sign*risk:.8g}\nTP1: {p+sign*2*risk:.8g}\nTP2: {p+sign*3*risk:.8g}\nR/R: 1:2 / 1:3 до комиссий"
+        out += f"\n\nПлан виртуальной сделки:\nВход (цена свечи): {p:.8g}\nStop Loss (ограничение убытка): {p-sign*risk:.8g}\nTake Profit 1 (цель): {p+sign*2*risk:.8g}\nTake Profit 2 (цель): {p+sign*3*risk:.8g}\nРиск/цель: 1:2 / 1:3 до комиссий.\n\nИтог: все условия совпали; можно проверить сценарий на демо, не на реальных деньгах."
+    else:
+        side = "WAIT"
+        out = f"{pair}\n⚪ ЖДАТЬ — невозможно рассчитать риск."
     return side,out,rows[-1][6]
 
 def scan(report_all=False):
