@@ -1,0 +1,44 @@
+name: Telegram Setup
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    env:
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+    steps:
+      - name: Find private chat and send setup message
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, json, urllib.request, urllib.parse
+          token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+          if not token:
+              raise SystemExit("TELEGRAM_BOT_TOKEN is missing")
+          def call(method, args):
+              try:
+                  url = "https://api.telegram.org/bot" + token + "/" + method
+                  data = urllib.parse.urlencode(args).encode()
+                  with urllib.request.urlopen(url, data=data, timeout=20) as response:
+                      result = json.load(response)
+                  if not result.get("ok"):
+                      raise ValueError()
+                  return result["result"]
+              except Exception:
+                  raise SystemExit("Telegram API request failed; check token and bot settings.") from None
+          updates = call("getUpdates", {"allowed_updates": json.dumps(["message"])})
+          chats = {}
+          for update in updates:
+              msg = update.get("message", {})
+              chat = msg.get("chat", {})
+              if chat.get("type") == "private" and msg.get("text", "").split("@")[0].strip() == "/start":
+                  chats[chat["id"]] = True
+          if len(chats) != 1:
+              raise SystemExit("Send /start to your new bot and ensure only one private chat has pending /start updates.")
+          chat_id = next(iter(chats))
+          call("sendMessage", {"chat_id": chat_id, "text": "ALMAR FUTURES AI: Telegram подключён. Ваш Chat ID: " + str(chat_id) + "\nДобавьте его в GitHub Secrets как TELEGRAM_CHAT_ID."})
+          print("Setup message sent successfully.")
+          PY
