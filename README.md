@@ -4,7 +4,7 @@
 
 ## Возможности
 
-- BTCUSDT, ETHUSDT, SOLUSDT; закрытые свечи 15m, 1h, 4h.
+- BTCUSDT, ETHUSDT, SOLUSDT, TRUMPUSDT; закрытые свечи 15m, 1h, 4h.
 - EMA 20/50/200, RSI 14, MACD 12/26/9, Bollinger Bands, ATR 14, относительный объём.
 - LONG / SHORT при совпадении всех шести условий, иначе WAIT.
 - Модельные уровни SL (1.5 ATR), TP1 (2R), TP2 (3R). Не учитывают комиссии, проскальзывание или ликвидацию.
