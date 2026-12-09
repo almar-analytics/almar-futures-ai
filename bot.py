@@ -1,5 +1,6 @@
 """ALMAR Futures AI: experimental, read-only market scanner."""
 import json
+import journal
 import os
 import time
 import math
@@ -91,7 +92,7 @@ def indicators(rows):
             "atr":wilder(tr,14),"vol":v[-1]/max(st.mean(v[-21:-1]),1e-12),
             "bb_low":mid-2*sd,"bb_high":mid+2*sd}
 
-def analyze(symbol):
+def analyze(symbol, details=None):
     rows = candles(symbol,"15m")
     a = indicators(rows)
     b = indicators(candles(symbol,"1h"))
@@ -163,16 +164,32 @@ def analyze(symbol):
         out = f"⚪ ЖДАТЬ — невозможно рассчитать риск.\n{pair}"
     if guard:
         out += "\n\n" + guard
+    if details is not None and side != "WAIT":
+        details.update(ref=p, risk=1.5*a['atr'])
     return side,out,rows[-1][6]
 
+def refresh_journal():
+    return journal.refresh(lambda symbol, start, end: request(BASE + "/fapi/v1/klines", {"symbol":symbol,"interval":"1m","startTime":start,"endTime":end,"limit":1000}))
+
 def scan(report_all=False):
+    try:
+        for error in refresh_journal():
+            print("Journal: "+error, flush=True)
+    except (OSError, ValueError) as exc:
+        print("Journal unavailable: "+type(exc).__name__, flush=True)
     for s in SYMBOLS:
         symbol=s.strip().upper()
         try:
-            side, msg, stamp = analyze(symbol)
+            details = {}
+            side, msg, stamp = analyze(symbol, details)
             print(msg, flush=True)
             if CHAT and TOKEN and (report_all or side!="WAIT"):
                 send("ALMAR FUTURES AI | ТЕСТ\n\n"+msg+"\n\nНе торговая команда. Стратегия не проверена.")
+                if side != "WAIT":
+                    try:
+                        journal.register(symbol, side, stamp, details["ref"], details["risk"])
+                    except (OSError, ValueError) as exc:
+                        print("Journal unavailable: "+type(exc).__name__, flush=True)
         except (RuntimeError,ValueError,KeyError,IndexError,TypeError) as exc:
             print(f"{symbol}: {type(exc).__name__}: {exc}", flush=True)
 
@@ -216,14 +233,15 @@ def main():
         assert rsi(list(range(30,0,-1)))==0
         assert calculate_trade("LONG",100,98,104,20,1,0)==(20,0.8,-0.4)
         assert calculate_trade("SHORT",100,102,96,20,1,0)==(20,0.8,-0.4)
-        print("Indicator and calculator smoke tests OK")
+        journal.self_test()
+        print("Indicator, calculator and journal smoke tests OK")
         return
     if args.once:
         scan(True)
         return
     if not TOKEN or not CHAT:
         raise SystemExit("Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID first")
-    send("ALMAR FUTURES AI: ручной режим, стратегия экспериментальная. /scan — анализ, /calc — расчёт риска, /start — помощь.")
+    send("ALMAR FUTURES AI: ручной режим, стратегия экспериментальная. /scan — анализ, /calc — расчёт риска, /stats — статистика, /start — помощь.")
     next_scan=0
     offset=0
     while True:
@@ -240,7 +258,12 @@ def main():
                     continue
                 parts=msg.get("text","").strip().split()
                 cmd=parts[0].split("@")[0] if parts else ""
-                if cmd=="/calc":
+                if cmd=="/stats":
+                    try:
+                        send(journal.summary(refresh_journal()))
+                    except (OSError, ValueError) as exc:
+                        send("Журнал пока недоступен. Проверь лог программы.")
+                elif cmd=="/calc":
                     try:
                         send(calc_message(parts))
                     except ValueError as exc:
@@ -248,7 +271,7 @@ def main():
                 elif cmd=="/scan":
                     scan(True)
                 elif cmd=="/start":
-                    send("Команды: /scan — текущие условия; /calc — расчёт риска и результата. Проверка каждые 15 минут. Бот не открывает сделки.")
+                    send("Команды: /scan — текущие условия; /calc — расчёт риска и результата; /stats — статистика виртуальных сигналов. Проверка каждые 15 минут. Бот не открывает сделки.")
         except RuntimeError as exc:
             print(str(exc),flush=True)
             time.sleep(10)
