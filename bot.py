@@ -102,6 +102,19 @@ def analyze(symbol):
     long = [trend_up,p>a["e20"]>a["e50"],50<=a["rsi"]<=68,a["macd"]>0,a["vol"]>=1.2,p<a["bb_high"]]
     short = [trend_down,p<a["e20"]<a["e50"],32<=a["rsi"]<=50,a["macd"]<0,a["vol"]>=1.2,p>a["bb_low"]]
     side = "LONG" if all(long) else "SHORT" if all(short) else "WAIT"
+    guard = ""
+    if side != "WAIT":
+        quote = request(BASE + "/fapi/v1/ticker/price", {"symbol":symbol})
+        live = float(quote["price"])
+        age = time.time() - float(quote["time"])/1000
+        if not math.isfinite(live) or live <= 0 or age > 60 or age < -60:
+            side = "WAIT"
+            guard = "Свежая рыночная цена не подтверждена."
+        elif a["atr"] <= 0 or abs(live-p) > 0.3*a["atr"]:
+            side = "WAIT"
+            guard = f"Цена уже сместилась от сигнала (сейчас {live:.8g}); не догонять движение."
+        else:
+            guard = f"Последняя цена при проверке: {live:.8g} USDT. Цена исполнения может отличаться."
     stamp = datetime.fromtimestamp((rows[-1][6]+1)/1000,timezone.utc).astimezone(timezone(timedelta(hours=5))).strftime("%d.%m %H:%M UTC+5")
     labels = {
         "LONG": "🟢 Возможный LONG — сценарий роста",
@@ -131,7 +144,9 @@ def analyze(symbol):
     pair = symbol[:-4]+"/USDT" if symbol.endswith("USDT") else symbol
     out = f"{pair}\n{labels[side]}\n\nЦена закрытия: {p:.8g} USDT\nСвеча закрылась: {stamp}\n\nПочему:\n• {trend}\n• {impulse}\n• {momentum} (RSI {a['rsi']:.1f})\n• {volume} ({a['vol']:.2f}x от среднего)\n\nУсловия стратегии: LONG {sum(long)}/6 | SHORT {sum(short)}/6"
     if side == "WAIT":
-        if sum(long) == sum(short):
+        if guard and (all(long) or all(short)):
+            out += "\nУсловия совпали, но проверка актуальности не пройдена."
+        elif sum(long) == sum(short):
             out += "\nПреимущество по числу условий отсутствует."
         else:
             bias = "LONG" if sum(long)>sum(short) else "SHORT"
@@ -146,6 +161,8 @@ def analyze(symbol):
     else:
         side = "WAIT"
         out = f"{pair}\n⚪ ЖДАТЬ — невозможно рассчитать риск."
+    if guard:
+        out += "\n\n" + guard
     return side,out,rows[-1][6]
 
 def scan(report_all=False):
@@ -159,6 +176,33 @@ def scan(report_all=False):
         except (RuntimeError,ValueError,KeyError,IndexError,TypeError) as exc:
             print(f"{symbol}: {type(exc).__name__}: {exc}", flush=True)
 
+def calculate_trade(side, entry, stop, target, margin, leverage, fee):
+    if side not in ("LONG","SHORT"):
+        raise ValueError("Укажи LONG или SHORT.")
+    vals = (entry,stop,target,margin,leverage,fee)
+    if not all(math.isfinite(x) for x in vals) or min(vals[:5]) <= 0 or leverage < 1 or not 0 <= fee < 100:
+        raise ValueError("Проверь числа: положительные цены, маржа, плечо от 1, комиссия в процентах.")
+    sign = 1 if side=="LONG" else -1
+    if sign*(entry-stop)<=0 or sign*(target-entry)<=0:
+        raise ValueError("Для LONG стоп ниже входа, цель выше. Для SHORT наоборот.")
+    notional=margin*leverage
+    qty=notional/entry
+    rate=fee/100
+    gain=sign*(target-entry)*qty-rate*qty*(entry+target)
+    loss=sign*(stop-entry)*qty-rate*qty*(entry+stop)
+    if not all(math.isfinite(x) for x in (notional,qty,gain,loss)):
+        raise ValueError("Слишком большие числа.")
+    return notional,gain,loss
+
+def calc_message(parts):
+    if len(parts)!=8:
+        return "Формат:\n/calc LONG вход стоп цель маржа плечо комиссия%\nПример расчёта (не сигнал):\n/calc LONG 100 98 104 20 1 0.05\n0.05 означает 0,05% за каждое исполнение. Введи свою фактическую ставку."
+    side=parts[1].upper()
+    entry,stop,target,margin,lev,fee=[float(x.replace(",", ".")) for x in parts[2:]]
+    size,gain,loss=calculate_trade(side,entry,stop,target,margin,lev,fee)
+    rr=gain/abs(loss)
+    return f"🧮 Ручной расчёт {side}\nРазмер позиции: {size:.2f} USDT\nРезультат при цели: {gain:+.2f} USDT\nРезультат при стопе: {loss:+.2f} USDT\nДоход/риск после комиссий: {rr:.2f}\nКомиссия на каждое исполнение: {fee:g}%\nБез funding, проскальзывания и ликвидации. Фактический убыток может быть больше. Не открывает сделку."
+
 def main():
     import argparse
     parser=argparse.ArgumentParser()
@@ -170,14 +214,16 @@ def main():
         assert rsi(list(range(30)))==100
         assert rsi([10]*30)==50
         assert rsi(list(range(30,0,-1)))==0
-        print("Indicator smoke tests OK")
+        assert calculate_trade("LONG",100,98,104,20,1,0)==(20,0.8,-0.4)
+        assert calculate_trade("SHORT",100,102,96,20,1,0)==(20,0.8,-0.4)
+        print("Indicator and calculator smoke tests OK")
         return
     if args.once:
         scan(True)
         return
     if not TOKEN or not CHAT:
         raise SystemExit("Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID first")
-    send("ALMAR FUTURES AI: тестовый режим. /scan — анализ, /start — помощь.")
+    send("ALMAR FUTURES AI: ручной режим, стратегия экспериментальная. /scan — анализ, /calc — расчёт риска, /start — помощь.")
     next_scan=0
     offset=0
     while True:
@@ -192,11 +238,17 @@ def main():
                 msg=update.get("message",{})
                 if str(msg.get("chat",{}).get("id"))!=CHAT:
                     continue
-                cmd=msg.get("text","").split("@")[0].strip()
-                if cmd=="/scan":
+                parts=msg.get("text","").strip().split()
+                cmd=parts[0].split("@")[0] if parts else ""
+                if cmd=="/calc":
+                    try:
+                        send(calc_message(parts))
+                    except ValueError as exc:
+                        send("Ошибка расчёта: "+str(exc))
+                elif cmd=="/scan":
                     scan(True)
                 elif cmd=="/start":
-                    send("Команды: /scan — текущие условия. Сигналы проверяются каждые 15 минут. Только тестовый режим.")
+                    send("Команды: /scan — текущие условия; /calc — расчёт риска и результата. Проверка каждые 15 минут. Бот не открывает сделки.")
         except RuntimeError as exc:
             print(str(exc),flush=True)
             time.sleep(10)
