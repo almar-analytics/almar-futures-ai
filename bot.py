@@ -37,8 +37,26 @@ def telegram(method, params=None):
         raise RuntimeError("Telegram request failed")
     return result["result"]
 
-def send(message):
-    telegram("sendMessage", {"chat_id": CHAT, "text": message})
+def menu_markup():
+    pairs = [s.strip().upper() for s in SYMBOLS if s.strip()]
+    buttons = [s[:-4]+"/USDT" if s.endswith("USDT") else s for s in pairs]
+    return {"keyboard":[[{"text":"Анализ всех монет","style":"primary"}]]+
+            [buttons[i:i+2] for i in range(0,len(buttons),2)]+
+            [["Статистика","Калькулятор"],["Помощь"]],
+            "resize_keyboard":True,"is_persistent":True}
+
+def status_markup(symbol, side):
+    button = {"text":{"LONG":"LONG — обновить анализ","SHORT":"SHORT — обновить анализ","WAIT":"ЖДАТЬ — обновить анализ"}[side],
+              "callback_data":"scan:"+symbol}
+    if side != "WAIT":
+        button["style"] = "success" if side=="LONG" else "danger"
+    return {"inline_keyboard":[[button]]}
+
+def send(message, markup=None):
+    payload = {"chat_id": CHAT, "text": message}
+    if markup is not None:
+        payload["reply_markup"] = json.dumps(markup,ensure_ascii=False)
+    telegram("sendMessage", payload)
 
 def ema(values, n):
     if len(values) < n:
@@ -118,9 +136,9 @@ def analyze(symbol, details=None):
             guard = f"Последняя цена при проверке: {live:.8g} USDT. Цена исполнения может отличаться."
     stamp = datetime.fromtimestamp((rows[-1][6]+1)/1000,timezone.utc).astimezone(timezone(timedelta(hours=5))).strftime("%d.%m %H:%M UTC+5")
     labels = {
-        "LONG": "🟢 LONG — возможный вход на рост",
-        "SHORT": "🔴 SHORT — возможный вход на падение",
-        "WAIT": "⚪ ЖДАТЬ — пока не входить"
+        "LONG": "LONG — возможный вход на рост",
+        "SHORT": "SHORT — возможный вход на падение",
+        "WAIT": "ЖДАТЬ — пока не входить"
     }
     if trend_up:
         trend = "Основной тренд восходящий."
@@ -161,7 +179,7 @@ def analyze(symbol, details=None):
         out += f"\n\nПлан виртуальной сделки:\nВход (цена свечи): {p:.8g}\nStop Loss (ограничение убытка): {p-sign*risk:.8g}\nTake Profit 1 (цель): {p+sign*2*risk:.8g}\nTake Profit 2 (цель): {p+sign*3*risk:.8g}\nРиск/цель: 1:2 / 1:3 до комиссий.\n\nИтог: все условия совпали; можно проверить сценарий на демо, не на реальных деньгах."
     else:
         side = "WAIT"
-        out = f"⚪ ЖДАТЬ — невозможно рассчитать риск.\n{pair}"
+        out = f"ЖДАТЬ — невозможно рассчитать риск.\n{pair}"
     if guard:
         out += "\n\n" + guard
     if details is not None and side != "WAIT":
@@ -171,20 +189,20 @@ def analyze(symbol, details=None):
 def refresh_journal():
     return journal.refresh(lambda symbol, start, end: request(BASE + "/fapi/v1/klines", {"symbol":symbol,"interval":"1m","startTime":start,"endTime":end,"limit":1000}))
 
-def scan(report_all=False):
+def scan(report_all=False, selected=None):
     try:
         for error in refresh_journal():
             print("Journal: "+error, flush=True)
     except (OSError, ValueError) as exc:
         print("Journal unavailable: "+type(exc).__name__, flush=True)
-    for s in SYMBOLS:
+    for s in (SYMBOLS if selected is None else selected):
         symbol=s.strip().upper()
         try:
             details = {}
             side, msg, stamp = analyze(symbol, details)
             print(msg, flush=True)
             if CHAT and TOKEN and (report_all or side!="WAIT"):
-                send("ALMAR FUTURES AI | ТЕСТ\n\n"+msg+"\n\nНе торговая команда. Стратегия не проверена.")
+                send("ALMAR FUTURES AI | ТЕСТ\n\n"+msg+"\n\nНе торговая команда. Стратегия не проверена.", status_markup(symbol,side))
                 if side != "WAIT":
                     try:
                         journal.register(symbol, side, stamp, details["ref"], details["risk"])
@@ -234,6 +252,10 @@ def main():
         assert calculate_trade("LONG",100,98,104,20,1,0)==(20,0.8,-0.4)
         assert calculate_trade("SHORT",100,102,96,20,1,0)==(20,0.8,-0.4)
         journal.self_test()
+        assert status_markup("BTCUSDT","LONG")["inline_keyboard"][0][0]["style"]=="success"
+        assert status_markup("BTCUSDT","SHORT")["inline_keyboard"][0][0]["style"]=="danger"
+        assert "style" not in status_markup("BTCUSDT","WAIT")["inline_keyboard"][0][0]
+        assert menu_markup()["is_persistent"]
         print("Indicator, calculator and journal smoke tests OK")
         return
     if args.once:
@@ -241,7 +263,7 @@ def main():
         return
     if not TOKEN or not CHAT:
         raise SystemExit("Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID first")
-    send("ALMAR FUTURES AI: ручной режим, стратегия экспериментальная. /scan — анализ, /calc — расчёт риска, /stats — статистика, /start — помощь.")
+    send("ALMAR FUTURES AI: выбери действие в меню. Ручной режим, стратегия экспериментальная.", menu_markup())
     next_scan=0
     offset=0
     while True:
@@ -250,13 +272,30 @@ def main():
             if now>=next_scan:
                 next_scan=(math.floor(now/PERIOD)+1)*PERIOD+10
                 scan()
-            updates=telegram("getUpdates",{"offset":offset,"timeout":10,"allowed_updates":json.dumps(["message"])})
+            updates=telegram("getUpdates",{"offset":offset,"timeout":10,"allowed_updates":json.dumps(["message","callback_query"])})
             for update in updates:
                 offset=max(offset,update["update_id"]+1)
+                callback=update.get("callback_query")
+                if callback:
+                    if str(callback.get("message",{}).get("chat",{}).get("id"))!=CHAT or str(callback.get("from",{}).get("id"))!=CHAT:
+                        continue
+                    telegram("answerCallbackQuery",{"callback_query_id":callback["id"]})
+                    data=callback.get("data","")
+                    allowed={s.strip().upper() for s in SYMBOLS}
+                    if data.startswith("scan:") and data[5:] in allowed:
+                        scan(True,[data[5:]])
+                    continue
                 msg=update.get("message",{})
                 if str(msg.get("chat",{}).get("id"))!=CHAT:
                     continue
-                parts=msg.get("text","").strip().split()
+                raw=msg.get("text","").strip()
+                allowed={s.strip().upper() for s in SYMBOLS}
+                candidate=raw.replace("/","").upper()
+                if candidate in allowed:
+                    scan(True,[candidate])
+                    continue
+                raw={"Анализ всех монет":"/scan","Статистика":"/stats","Калькулятор":"/calc","Помощь":"/start"}.get(raw,raw)
+                parts=raw.split()
                 cmd=parts[0].split("@")[0] if parts else ""
                 if cmd=="/stats":
                     try:
@@ -271,7 +310,7 @@ def main():
                 elif cmd=="/scan":
                     scan(True)
                 elif cmd=="/start":
-                    send("Команды: /scan — текущие условия; /calc — расчёт риска и результата; /stats — статистика виртуальных сигналов. Проверка каждые 15 минут. Бот не открывает сделки.")
+                    send("Выбери монету или действие кнопкой. Проверка каждые 15 минут. Бот не открывает сделки.", menu_markup())
         except RuntimeError as exc:
             print(str(exc),flush=True)
             time.sleep(10)
