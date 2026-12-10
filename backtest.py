@@ -32,7 +32,7 @@ def download(symbol,interval,step,start,end):
         time.sleep(.15)
     return out
 
-def simulate(data,hours,four,start,end,fee,slip):
+def simulate(data,hours,four,start,end,fee,slip,candidate=None):
     ht=[r[6] for r in hours]
     ft=[r[6] for r in four]
     results=[]; skipped=0; signals=0; i=299
@@ -50,13 +50,16 @@ def simulate(data,hours,four,start,end,fee,slip):
         w=data[i-299:i+1]; h=hours[hi-300:hi]; d=four[fi-300:fi]
         a,b,c=map(bot.indicators,(w,h,d))
         ctx=market_context.local_context(w,h,a["atr"])
-        l,s=strategy.evaluate(a,b,c,ctx)
-        side=strategy.decision(l,s)
+        if candidate is None:
+            l,s=strategy.evaluate(a,b,c,ctx)
+            side=strategy.decision(l,s)
+            risk=1.5*a["atr"]
+        else:
+            side,risk=candidate(w,h,d,a,b,c,ctx)
         if side=="WAIT":
             i+=1; continue
         signals+=1
         sign=1 if side=="LONG" else -1
-        risk=1.5*a["atr"]
         nxt=float(data[i+1][1])
         if risk<=0 or abs(nxt-a["price"])>0.2*risk or nxt-2*risk<=0:
             skipped+=1; i+=1; continue
