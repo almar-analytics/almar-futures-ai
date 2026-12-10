@@ -41,5 +41,5 @@ jobs:
                   print(error)
               bot.send("Тест данных: ошибки\n" + "\n".join(errors))
               raise SystemExit("Market data or delivery test failed")
-          bot.send("Тест завершён: все четыре пары обработаны.")
+          bot.send("Тест завершён: обе пары обработаны.")
           PY
