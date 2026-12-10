@@ -4,6 +4,7 @@ import http.client
 import journal
 import market_context
 import strategy
+import orderflow
 import os
 import time
 import math
@@ -133,6 +134,7 @@ def analyze(symbol, details=None):
     long, short = strategy.evaluate(a,b,d,ctx)
     side = strategy.decision(long,short)
     extra = market_context.external(symbol,lambda path, params: request(BASE+path,params))
+    flow = orderflow.collect(symbol,rows,lambda path, params: request(BASE+path,params))
     guard = ""
     if side != "WAIT":
         quote = request(BASE + "/fapi/v1/ticker/price", {"symbol":symbol})
@@ -196,8 +198,9 @@ def analyze(symbol, details=None):
         out += "\n\n" + guard
     out += "\n\n" + strategy.score_report(long,short)
     out += market_context.report(ctx,extra,side).replace("не новые условия входа", "не дополнительные баллы")
-    if details is not None and side != "WAIT":
-        details.update(ref=p, risk=1.5*a['atr'])
+    out += orderflow.report(flow)
+    if details is not None:
+        details.update(ref=p, risk=1.5*a["atr"], long_score=sum(long), short_score=sum(short), flow={**flow, **extra})
     return side,out,rows[-1][6]
 
 def refresh_journal():
@@ -215,8 +218,12 @@ def scan(report_all=False, selected=None):
             details = {}
             side, msg, stamp = analyze(symbol, details)
             print(msg, flush=True)
+            try:
+                orderflow.save(symbol,stamp,details["ref"],details["long_score"],details["short_score"],side,details["flow"])
+            except (OSError, ValueError, orderflow.sqlite3.Error) as exc:
+                print("Observation store: "+type(exc).__name__,flush=True)
             if CHAT and TOKEN and (report_all or side!="WAIT"):
-                send("ALMAR FUTURES AI 3.0 | ТЕСТ\n\n"+msg+"\n\nНе торговая команда. Стратегия не проверена.")
+                send("ALMAR INTELLIGENCE 6.0 | ИССЛЕДОВАНИЕ\n\n"+msg+"\n\nСтратегия TREND 6 не прошла годовой тест. Только виртуальная проверка.")
                 if side != "WAIT":
                     try:
                         journal.register(symbol, side, stamp, details["ref"], details["risk"], strategy_id="trend6-v1")
@@ -268,6 +275,7 @@ def main():
         journal.self_test()
         market_context.self_test()
         strategy.self_test()
+        orderflow.self_test()
         assert [x["command"] for x in bot_commands()]==["scan","calc","stats","start"]
         from unittest.mock import patch
         with patch("urllib.request.urlopen", side_effect=http.client.RemoteDisconnected("test")) as mock, patch("time.sleep"):
@@ -286,7 +294,7 @@ def main():
             else:
                 raise AssertionError("Network error not handled")
             assert mock.call_count == 1
-        print("Indicator, calculator, journal, network and market context smoke tests OK")
+        print("Indicator, calculator, journal, network, market context and order flow smoke tests OK")
         return
     if args.once:
         scan(True)
@@ -336,8 +344,8 @@ def main():
                 cmd=parts[0].split("@")[0] if parts else ""
                 if cmd=="/stats":
                     try:
-                        send(journal.summary(refresh_journal()))
-                    except (OSError, ValueError) as exc:
+                        send(journal.summary(refresh_journal())+"\n\n"+orderflow.count_report())
+                    except (OSError, ValueError, orderflow.sqlite3.Error) as exc:
                         send("Журнал пока недоступен. Проверь лог программы.")
                 elif cmd=="/calc":
                     try:
