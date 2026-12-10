@@ -2,6 +2,7 @@
 import json
 import http.client
 import journal
+import market_context
 import os
 import time
 import math
@@ -11,7 +12,7 @@ import urllib.parse
 import urllib.error
 from datetime import datetime, timezone, timedelta
 
-SYMBOLS = os.getenv("SYMBOLS", "BTCUSDT,ETHUSDT,SOLUSDT,TRUMPUSDT").split(",")
+SYMBOLS = ["BTCUSDT", "TRUMPUSDT"]
 BASE = "https://fapi.binance.com"
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 CHAT = os.getenv("TELEGRAM_CHAT_ID", "")
@@ -121,7 +122,8 @@ def indicators(rows):
 def analyze(symbol, details=None):
     rows = candles(symbol,"15m")
     a = indicators(rows)
-    b = indicators(candles(symbol,"1h"))
+    hour = candles(symbol,"1h")
+    b = indicators(hour)
     d = indicators(candles(symbol,"4h"))
     p = a["price"]
     trend_up = b["e20"] > b["e50"] > b["e200"] and d["price"] > d["e200"]
@@ -129,6 +131,8 @@ def analyze(symbol, details=None):
     long = [trend_up,p>a["e20"]>a["e50"],50<=a["rsi"]<=68,a["macd"]>0,a["vol"]>=1.2,p<a["bb_high"]]
     short = [trend_down,p<a["e20"]<a["e50"],32<=a["rsi"]<=50,a["macd"]<0,a["vol"]>=1.2,p>a["bb_low"]]
     side = "LONG" if all(long) else "SHORT" if all(short) else "WAIT"
+    ctx = market_context.local_context(rows,hour,a["atr"])
+    extra = market_context.external(symbol,lambda path, params: request(BASE+path,params))
     guard = ""
     if side != "WAIT":
         quote = request(BASE + "/fapi/v1/ticker/price", {"symbol":symbol})
@@ -190,6 +194,7 @@ def analyze(symbol, details=None):
         out = f"⚪ ЖДАТЬ — невозможно рассчитать риск.\n{pair}"
     if guard:
         out += "\n\n" + guard
+    out += market_context.report(ctx,extra,side)
     if details is not None and side != "WAIT":
         details.update(ref=p, risk=1.5*a['atr'])
     return side,out,rows[-1][6]
@@ -260,6 +265,7 @@ def main():
         assert calculate_trade("LONG",100,98,104,20,1,0)==(20,0.8,-0.4)
         assert calculate_trade("SHORT",100,102,96,20,1,0)==(20,0.8,-0.4)
         journal.self_test()
+        market_context.self_test()
         assert [x["command"] for x in bot_commands()]==["scan","calc","stats","start"]
         from unittest.mock import patch
         with patch("urllib.request.urlopen", side_effect=http.client.RemoteDisconnected("test")) as mock, patch("time.sleep"):
@@ -278,7 +284,7 @@ def main():
             else:
                 raise AssertionError("Network error not handled")
             assert mock.call_count == 1
-        print("Indicator, calculator, journal and network smoke tests OK")
+        print("Indicator, calculator, journal, network and market context smoke tests OK")
         return
     if args.once:
         scan(True)
