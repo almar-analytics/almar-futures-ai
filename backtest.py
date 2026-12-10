@@ -32,7 +32,7 @@ def download(symbol,interval,step,start,end):
         time.sleep(.15)
     return out
 
-def simulate(data,hours,four,start,end,fee,slip,candidate=None):
+def simulate(data,hours,four,start,end,fee,slip,candidate=None,hourly_only=False):
     ht=[r[6] for r in hours]
     ft=[r[6] for r in four]
     results=[]; skipped=0; signals=0; i=299
@@ -43,6 +43,8 @@ def simulate(data,hours,four,start,end,fee,slip,candidate=None):
             i+=1; continue
         if ts+DAY>end:
             break
+        if hourly_only and ts%(4*M15):
+            i+=1; continue
         hi=bisect.bisect_right(ht,row[6])
         fi=bisect.bisect_right(ft,row[6])
         if min(hi,fi)<300:
