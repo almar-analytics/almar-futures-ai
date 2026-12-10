@@ -1,5 +1,6 @@
 """ALMAR Futures AI: experimental, read-only market scanner."""
 import json
+import http.client
 import journal
 import os
 import time
@@ -20,14 +21,24 @@ def request(url, params=None, post=False):
     data = urllib.parse.urlencode(params or {}).encode()
     if not post and data:
         url += "?" + data.decode()
-    req = urllib.request.Request(url, data=data if post else None)
-    try:
-        with urllib.request.urlopen(req, timeout=25) as response:
-            return json.load(response)
-    except urllib.error.HTTPError as exc:
-        raise RuntimeError(f"HTTP {exc.code}") from None
-    except (urllib.error.URLError, TimeoutError):
-        raise RuntimeError("Network unavailable") from None
+    # Retry read-only calls, but never blindly retry sendMessage:
+    # the remote server could have accepted it before disconnecting.
+    attempts = 3 if not post or url.endswith("/getUpdates") else 1
+    for attempt in range(attempts):
+        try:
+            req = urllib.request.Request(url, data=data if post else None)
+            with urllib.request.urlopen(req, timeout=25) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as exc:
+            failure = f"HTTP {exc.code}"
+            retryable = exc.code in (408, 500, 502, 503, 504)
+        except (OSError, http.client.HTTPException, ValueError) as exc:
+            failure = "Network/response error: " + type(exc).__name__
+            retryable = True
+        if not retryable or attempt+1 >= attempts:
+            raise RuntimeError(failure) from None
+        print(f"{failure}; retry {attempt+2}/{attempts}", flush=True)
+        time.sleep(2 ** (attempt+1))
 
 def telegram(method, params=None):
     if not TOKEN:
@@ -250,7 +261,24 @@ def main():
         assert calculate_trade("SHORT",100,102,96,20,1,0)==(20,0.8,-0.4)
         journal.self_test()
         assert [x["command"] for x in bot_commands()]==["scan","calc","stats","start"]
-        print("Indicator, calculator and journal smoke tests OK")
+        from unittest.mock import patch
+        with patch("urllib.request.urlopen", side_effect=http.client.RemoteDisconnected("test")) as mock, patch("time.sleep"):
+            try:
+                request(BASE+"/fapi/v1/klines")
+            except RuntimeError as exc:
+                assert "RemoteDisconnected" in str(exc)
+            else:
+                raise AssertionError("Network error not handled")
+            assert mock.call_count == 3
+        with patch("urllib.request.urlopen", side_effect=http.client.RemoteDisconnected("test")) as mock:
+            try:
+                request("https://example.invalid/sendMessage", post=True)
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("Network error not handled")
+            assert mock.call_count == 1
+        print("Indicator, calculator, journal and network smoke tests OK")
         return
     if args.once:
         scan(True)
@@ -261,7 +289,10 @@ def main():
         setup_menu()
     except RuntimeError as exc:
         print("Telegram menu: "+str(exc),flush=True)
-    send("ALMAR FUTURES AI: команды доступны в меню Telegram. Ручной режим, стратегия экспериментальная.", {"remove_keyboard":True})
+    try:
+        send("ALMAR FUTURES AI: команды доступны в меню Telegram. Ручной режим, стратегия экспериментальная.", {"remove_keyboard":True})
+    except RuntimeError as exc:
+        print("Startup notification: "+str(exc),flush=True)
     next_scan=0
     offset=0
     while True:
