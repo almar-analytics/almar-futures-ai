@@ -20,7 +20,7 @@ def save(records):
     temp.write_text(json.dumps(records, ensure_ascii=False), encoding="utf-8")
     os.replace(temp, PATH)
 
-def register(symbol, side, candle, ref, risk, now=None):
+def register(symbol, side, candle, ref, risk, now=None, strategy_id="legacy"):
     if side not in ("LONG", "SHORT") or not all(math.isfinite(x) and x > 0 for x in (ref, risk)):
         return False
     records = load()
@@ -28,7 +28,7 @@ def register(symbol, side, candle, ref, risk, now=None):
         return False
     now = int(time.time()*1000) if now is None else now
     start = (now // MINUTE + 1) * MINUTE
-    records.append(dict(symbol=symbol, side=side, candle=candle, ref=ref, risk=risk,
+    records.append(dict(symbol=symbol, side=side, candle=candle, ref=ref, risk=risk, strategy_id=strategy_id,
                         status="pending", start=start, cursor=start, end=start+DAY))
     save(records)
     return True
@@ -101,11 +101,13 @@ def refresh(fetch, now=None):
     return errors
 
 def summary(errors=None):
-    rows=load()
+    all_rows=load()
+    rows=[r for r in all_rows if r.get("strategy_id")=="trend6-v1"]
     closed=[r for r in rows if r["status"] in ("win","loss","expired")]
     wins=sum(r["net_pct"]>0 for r in closed)
     losses=sum(r["net_pct"]<0 for r in closed)
-    text="📊 Статистика сигналов (виртуально)\n"
+    text="📊 ALMAR TREND 6 v1 — статистика (виртуально)\n"
+    text+=f"Сохранено сигналов прежних версий (не входят в отчёт): {len(all_rows)-len(rows)}\n"
     text+=f"Записано: {len(rows)}\nОжидают входа: {sum(r['status']=='pending' for r in rows)}\nОткрыто: {sum(r['status']=='open' for r in rows)}\nПропущено (цена ушла): {sum(r['status']=='skipped' for r in rows)}\n"
     text+=f"\nЗавершено: {len(closed)}\nВ плюс: {wins}\nВ минус: {losses}\nБез прибыли/убытка: {len(closed)-wins-losses}"
     if closed:
