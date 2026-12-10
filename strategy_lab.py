@@ -202,7 +202,7 @@ def run_symbol(symbol,start,mid,split,end):
         # Ranking sees training data only; reward worst half expectancy.
         rank=min(m1["mean"],m2["mean"])
         ranking.append((qualified,rank,combined["net"],cfg,sigs,combined,stress))
-    ranking.sort(key=lambda x:x[:3],reverse=True)
+    ranking.sort(key=lambda x:(x[0], x[5]["n"]>0, x[1], x[2]),reverse=True)
     print("\n"+symbol+" | TOP 3 TRAINING ONLY",flush=True)
     for ok,_,__,cfg,___,m,s in ranking[:3]:
         print(str(cfg)+" | "+("eligible" if ok else "research only"))
