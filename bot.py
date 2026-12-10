@@ -3,6 +3,7 @@ import json
 import http.client
 import journal
 import market_context
+import strategy
 import os
 import time
 import math
@@ -128,10 +129,9 @@ def analyze(symbol, details=None):
     p = a["price"]
     trend_up = b["e20"] > b["e50"] > b["e200"] and d["price"] > d["e200"]
     trend_down = b["e20"] < b["e50"] < b["e200"] and d["price"] < d["e200"]
-    long = [trend_up,p>a["e20"]>a["e50"],50<=a["rsi"]<=68,a["macd"]>0,a["vol"]>=1.2,p<a["bb_high"]]
-    short = [trend_down,p<a["e20"]<a["e50"],32<=a["rsi"]<=50,a["macd"]<0,a["vol"]>=1.2,p>a["bb_low"]]
-    side = "LONG" if all(long) else "SHORT" if all(short) else "WAIT"
     ctx = market_context.local_context(rows,hour,a["atr"])
+    long, short = strategy.evaluate(a,b,d,ctx)
+    side = strategy.decision(long,short)
     extra = market_context.external(symbol,lambda path, params: request(BASE+path,params))
     guard = ""
     if side != "WAIT":
@@ -171,7 +171,7 @@ def analyze(symbol, details=None):
     else:
         momentum = "Нет выраженной перекупленности или перепроданности."
     volume = "Объём подтверждает движение." if a["vol"] >= 1.2 else "Объём недостаточен для подтверждения по нашей стратегии."
-    names = ["согласованный тренд 1ч и 4ч", "направление цены на 15 мин", "подходящий RSI", "импульс MACD", "достаточный объём", "цена не за внешней полосой Bollinger"]
+    names = strategy.NAMES
     pair = symbol[:-4]+"/USDT" if symbol.endswith("USDT") else symbol
     out = f"{labels[side]}\n{pair}\n\nЦена закрытия: {p:.8g} USDT\nСвеча закрылась: {stamp}\n\nПочему:\n• {trend}\n• {impulse}\n• {momentum} (RSI {a['rsi']:.1f})\n• {volume} ({a['vol']:.2f}x от среднего)\n\nУсловия стратегии: LONG {sum(long)}/6 | SHORT {sum(short)}/6"
     if side == "WAIT":
@@ -194,7 +194,8 @@ def analyze(symbol, details=None):
         out = f"⚪ ЖДАТЬ — невозможно рассчитать риск.\n{pair}"
     if guard:
         out += "\n\n" + guard
-    out += market_context.report(ctx,extra,side)
+    out += "\n\n" + strategy.score_report(long,short)
+    out += market_context.report(ctx,extra,side).replace("не новые условия входа", "не дополнительные баллы")
     if details is not None and side != "WAIT":
         details.update(ref=p, risk=1.5*a['atr'])
     return side,out,rows[-1][6]
@@ -215,10 +216,10 @@ def scan(report_all=False, selected=None):
             side, msg, stamp = analyze(symbol, details)
             print(msg, flush=True)
             if CHAT and TOKEN and (report_all or side!="WAIT"):
-                send("ALMAR FUTURES AI | ТЕСТ\n\n"+msg+"\n\nНе торговая команда. Стратегия не проверена.")
+                send("ALMAR FUTURES AI 3.0 | ТЕСТ\n\n"+msg+"\n\nНе торговая команда. Стратегия не проверена.")
                 if side != "WAIT":
                     try:
-                        journal.register(symbol, side, stamp, details["ref"], details["risk"])
+                        journal.register(symbol, side, stamp, details["ref"], details["risk"], strategy_id="trend6-v1")
                     except (OSError, ValueError) as exc:
                         print("Journal unavailable: "+type(exc).__name__, flush=True)
         except (RuntimeError,ValueError,KeyError,IndexError,TypeError) as exc:
@@ -266,6 +267,7 @@ def main():
         assert calculate_trade("SHORT",100,102,96,20,1,0)==(20,0.8,-0.4)
         journal.self_test()
         market_context.self_test()
+        strategy.self_test()
         assert [x["command"] for x in bot_commands()]==["scan","calc","stats","start"]
         from unittest.mock import patch
         with patch("urllib.request.urlopen", side_effect=http.client.RemoteDisconnected("test")) as mock, patch("time.sleep"):
