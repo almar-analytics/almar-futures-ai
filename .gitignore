@@ -3,3 +3,4 @@ signal_journal.tmp
 *.log
 __pycache__/
 .env
+market_observations.sqlite3*
