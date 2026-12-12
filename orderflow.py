@@ -43,7 +43,10 @@ def book_flow(data,now):
     b=sum(p*q for p,q in bids if p>=mid*(1-band)-mid*1e-12)
     a=sum(p*q for p,q in asks if p<=mid*(1+band)+mid*1e-12)
     if band<=0 or min(a,b)<=0: raise ValueError("Insufficient symmetric depth")
-    return dict(book_pct=100*b/(a+b),book_band=100*band,spread=100*(ask-bid)/mid,mid=mid,book_time=int(data["T"]))
+    bp,bq=max(((p,q) for p,q in bids if p>=mid*(1-band)-mid*1e-12),key=lambda x:x[0]*x[1])
+    ap,aq=max(((p,q) for p,q in asks if p<=mid*(1+band)+mid*1e-12),key=lambda x:x[0]*x[1])
+    return dict(book_pct=100*b/(a+b),book_band=100*band,spread=100*(ask-bid)/mid,mid=mid,book_time=int(data["T"]),
+                bid_level=bp,bid_notional=bp*bq,ask_level=ap,ask_notional=ap*aq)
 
 def trade_flow(rows,now):
     if len(rows)<20: raise ValueError("Insufficient trades")
@@ -88,6 +91,8 @@ def report(d):
     if "book_pct" in d:
         s+=f"\nСтакан (±{d['book_band']:.3f}%): заявки купить {d['book_pct']:.1f}% / продать {100-d['book_pct']:.1f}% по сумме USDT."
         s+=f"\nСпред: {d['spread']:.4f}%."
+        if "bid_level" in d:
+            s+=f"\nКрупнейшие уровни в снимке: покупка {d['bid_level']:.8g} (~{d['bid_notional']:,.0f} USDT), продажа {d['ask_level']:.8g} (~{d['ask_notional']:,.0f} USDT). Не гарантированные уровни поддержки/сопротивления."
     else: s+="\nСтакан: нет свежих данных."
     if "large_buy_pct" in d:
         s+=f"\nКрупные агрегированные сделки: от {d['large_threshold']:,.0f} USDT (верхние 5% выборки); покупка {d['large_buy_pct']:.1f}% их объёма."
