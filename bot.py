@@ -6,6 +6,7 @@ import market_context
 import strategy
 import orderflow
 import forecast_review
+import learning
 import os
 import time
 import math
@@ -58,6 +59,7 @@ def bot_commands():
         {"command":"calc","description":"Калькулятор сделки"},
         {"command":"stats","description":"Статистика сигналов"},
         {"command":"quality","description":"Проверка точности направления"},
+        {"command":"learn","description":"Обучение и проверка модели"},
         {"command":"start","description":"Главное меню"}
     ]
 
@@ -227,10 +229,11 @@ def scan(report_all=False, selected=None):
             print(msg, flush=True)
             try:
                 orderflow.save(symbol,stamp,details["ref"],details["long_score"],details["short_score"],side,details["flow"])
+                learning.record(symbol)
             except (OSError, ValueError, orderflow.sqlite3.Error) as exc:
                 print("Observation store: "+type(exc).__name__,flush=True)
             if CHAT and TOKEN and (report_all or side!="WAIT"):
-                send("ALMAR INTELLIGENCE 7.0 | ИССЛЕДОВАНИЕ\n\n"+msg+"\n\nСтратегия TREND 6 не прошла годовой тест. Только виртуальная проверка.")
+                send("ALMAR INTELLIGENCE 8.0 | ИССЛЕДОВАНИЕ\n\n"+msg+"\n\nСтратегия TREND 6 не прошла годовой тест. Только виртуальная проверка.")
                 if side != "WAIT":
                     try:
                         journal.register(symbol, side, stamp, details["ref"], details["risk"], strategy_id="trend6-v1")
@@ -290,7 +293,8 @@ def main():
         strategy.self_test()
         orderflow.self_test()
         forecast_review.self_test()
-        assert [x["command"] for x in bot_commands()]==["scan","calc","stats","quality","start"]
+        learning.self_test()
+        assert [x["command"] for x in bot_commands()]==["scan","calc","stats","quality","learn","start"]
         from unittest.mock import patch
         with patch("urllib.request.urlopen", side_effect=http.client.RemoteDisconnected("test")) as mock, patch("time.sleep"):
             try:
@@ -308,7 +312,7 @@ def main():
             else:
                 raise AssertionError("Network error not handled")
             assert mock.call_count == 1
-        print("Indicator, calculator, journal, network, market context, order flow and forecast review smoke tests OK")
+        print("Indicator, calculator, journal, network, market context, order flow, forecast review and learning smoke tests OK")
         return
     if args.once:
         scan(True)
@@ -356,7 +360,16 @@ def main():
                 raw={"Анализ всех монет":"/scan","Статистика":"/stats","Калькулятор":"/calc","Помощь":"/start"}.get(raw,raw)
                 parts=raw.split()
                 cmd=parts[0].split("@")[0] if parts else ""
-                if cmd=="/quality":
+                if cmd=="/learn":
+                    try:
+                        errors=refresh_quality()
+                        msg=learning.report(SYMBOLS)
+                        if errors:
+                            msg+="\nЧасть исходов пока недоступна."
+                        send(msg)
+                    except (OSError, ValueError, orderflow.sqlite3.Error) as exc:
+                        send("Модель пока недоступна. Проверь журнал программы.")
+                elif cmd=="/quality":
                     try:
                         send(forecast_review.report(SYMBOLS,refresh_quality()))
                     except (OSError, ValueError, orderflow.sqlite3.Error) as exc:
@@ -374,7 +387,7 @@ def main():
                 elif cmd=="/scan":
                     scan(True)
                 elif cmd=="/start":
-                    send("Меню: /scan — анализ рынка; /calc — калькулятор; /stats — статистика; /quality — проверка направления; /start — помощь. Проверка каждые 15 минут. Бот не открывает сделки.", {"remove_keyboard":True})
+                    send("Меню: /scan — анализ рынка; /calc — калькулятор; /stats — статистика; /quality — проверка направления; /learn — обучение модели; /start — помощь. Проверка каждые 15 минут. Бот не открывает сделки.", {"remove_keyboard":True})
         except RuntimeError as exc:
             print(str(exc),flush=True)
             time.sleep(10)
