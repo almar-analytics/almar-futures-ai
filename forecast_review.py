@@ -130,3 +130,24 @@ def self_test():
         init(db)
         db.execute("INSERT INTO outcomes_v1 VALUES (?,?,?,?,?,?,?,?)",("BTCUSDT",0,15,start,start+15*MIN,p,q,m))
         assert db.execute("SELECT COUNT(*) FROM outcomes_v1").fetchone()[0]==1
+    from tempfile import TemporaryDirectory
+    from pathlib import Path
+    from unittest.mock import patch
+    with TemporaryDirectory() as folder, patch.object(orderflow,"DB",Path(folder)/"test.sqlite3"):
+        orderflow.save("BTCUSDT",0,99,5,1,"WAIT",{"cvd1_pct":10},observed=0)
+        calls=[]
+        def fetch(symbol,start,end):
+            calls.append((start,end))
+            return [[t,100,102,99,101,10,t+MIN-1] for t in range(start,end+1,MIN)]
+        assert refresh(fetch,["BTCUSDT"],now=15*MIN)==[]
+        assert not calls
+        assert refresh(fetch,["BTCUSDT"],now=16*MIN)==[]
+        assert calls==[(MIN,16*MIN-1)]
+        assert "верное направление 100.0%" in report(["BTCUSDT"])
+        with closing(sqlite3.connect(orderflow.DB)) as db:
+            assert db.execute("SELECT horizon FROM outcomes_v1").fetchall()==[(15,)]
+        refresh(fetch,["BTCUSDT"],now=16*MIN)
+        assert len(calls)==1
+        refresh(fetch,["BTCUSDT"],now=241*MIN)
+        with closing(sqlite3.connect(orderflow.DB)) as db:
+            assert db.execute("SELECT horizon FROM outcomes_v1 ORDER BY horizon").fetchall()==[(15,),(60,),(240,)]
