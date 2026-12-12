@@ -5,6 +5,7 @@ import journal
 import market_context
 import strategy
 import orderflow
+import forecast_review
 import os
 import time
 import math
@@ -56,6 +57,7 @@ def bot_commands():
         {"command":"scan","description":"Анализ рынка"},
         {"command":"calc","description":"Калькулятор сделки"},
         {"command":"stats","description":"Статистика сигналов"},
+        {"command":"quality","description":"Проверка точности направления"},
         {"command":"start","description":"Главное меню"}
     ]
 
@@ -206,6 +208,11 @@ def analyze(symbol, details=None):
 def refresh_journal():
     return journal.refresh(lambda symbol, start, end: request(BASE + "/fapi/v1/klines", {"symbol":symbol,"interval":"1m","startTime":start,"endTime":end,"limit":1000}))
 
+def refresh_quality():
+    return forecast_review.refresh(
+        lambda symbol,start,end: request(BASE+"/fapi/v1/klines",{"symbol":symbol,"interval":"1m","startTime":start,"endTime":end,"limit":1000}),
+        SYMBOLS)
+
 def scan(report_all=False, selected=None):
     try:
         for error in refresh_journal():
@@ -223,7 +230,7 @@ def scan(report_all=False, selected=None):
             except (OSError, ValueError, orderflow.sqlite3.Error) as exc:
                 print("Observation store: "+type(exc).__name__,flush=True)
             if CHAT and TOKEN and (report_all or side!="WAIT"):
-                send("ALMAR INTELLIGENCE 6.0 | ИССЛЕДОВАНИЕ\n\n"+msg+"\n\nСтратегия TREND 6 не прошла годовой тест. Только виртуальная проверка.")
+                send("ALMAR INTELLIGENCE 7.0 | ИССЛЕДОВАНИЕ\n\n"+msg+"\n\nСтратегия TREND 6 не прошла годовой тест. Только виртуальная проверка.")
                 if side != "WAIT":
                     try:
                         journal.register(symbol, side, stamp, details["ref"], details["risk"], strategy_id="trend6-v1")
@@ -231,6 +238,12 @@ def scan(report_all=False, selected=None):
                         print("Journal unavailable: "+type(exc).__name__, flush=True)
         except (RuntimeError,ValueError,KeyError,IndexError,TypeError) as exc:
             print(f"{symbol}: {type(exc).__name__}: {exc}", flush=True)
+
+    try:
+        for error in refresh_quality():
+            print("Quality: "+error,flush=True)
+    except (OSError, ValueError, orderflow.sqlite3.Error) as exc:
+        print("Quality store: "+type(exc).__name__,flush=True)
 
 def calculate_trade(side, entry, stop, target, margin, leverage, fee):
     if side not in ("LONG","SHORT"):
@@ -276,7 +289,8 @@ def main():
         market_context.self_test()
         strategy.self_test()
         orderflow.self_test()
-        assert [x["command"] for x in bot_commands()]==["scan","calc","stats","start"]
+        forecast_review.self_test()
+        assert [x["command"] for x in bot_commands()]==["scan","calc","stats","quality","start"]
         from unittest.mock import patch
         with patch("urllib.request.urlopen", side_effect=http.client.RemoteDisconnected("test")) as mock, patch("time.sleep"):
             try:
@@ -294,7 +308,7 @@ def main():
             else:
                 raise AssertionError("Network error not handled")
             assert mock.call_count == 1
-        print("Indicator, calculator, journal, network, market context and order flow smoke tests OK")
+        print("Indicator, calculator, journal, network, market context, order flow and forecast review smoke tests OK")
         return
     if args.once:
         scan(True)
@@ -306,7 +320,7 @@ def main():
     except RuntimeError as exc:
         print("Telegram menu: "+str(exc),flush=True)
     try:
-        send("ALMAR FUTURES AI: команды доступны в меню Telegram. Ручной режим, стратегия экспериментальная.", {"remove_keyboard":True})
+        send("ALMAR INTELLIGENCE 7.0: команды доступны в меню Telegram. Ручной режим, стратегия экспериментальная.", {"remove_keyboard":True})
     except RuntimeError as exc:
         print("Startup notification: "+str(exc),flush=True)
     next_scan=0
@@ -342,7 +356,12 @@ def main():
                 raw={"Анализ всех монет":"/scan","Статистика":"/stats","Калькулятор":"/calc","Помощь":"/start"}.get(raw,raw)
                 parts=raw.split()
                 cmd=parts[0].split("@")[0] if parts else ""
-                if cmd=="/stats":
+                if cmd=="/quality":
+                    try:
+                        send(forecast_review.report(SYMBOLS,refresh_quality()))
+                    except (OSError, ValueError, orderflow.sqlite3.Error) as exc:
+                        send("Проверка направления пока недоступна. Проверь журнал программы.")
+                elif cmd=="/stats":
                     try:
                         send(journal.summary(refresh_journal())+"\n\n"+orderflow.count_report())
                     except (OSError, ValueError, orderflow.sqlite3.Error) as exc:
@@ -355,7 +374,7 @@ def main():
                 elif cmd=="/scan":
                     scan(True)
                 elif cmd=="/start":
-                    send("Меню: /scan — анализ рынка; /calc — калькулятор; /stats — статистика; /start — помощь. Проверка каждые 15 минут. Бот не открывает сделки.", {"remove_keyboard":True})
+                    send("Меню: /scan — анализ рынка; /calc — калькулятор; /stats — статистика; /quality — проверка направления; /start — помощь. Проверка каждые 15 минут. Бот не открывает сделки.", {"remove_keyboard":True})
         except RuntimeError as exc:
             print(str(exc),flush=True)
             time.sleep(10)
