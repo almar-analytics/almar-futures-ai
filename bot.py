@@ -55,7 +55,8 @@ def telegram(method, params=None):
 
 def bot_commands():
     return [
-        {"command":"scan","description":"Анализ рынка"},
+        {"command":"scan","description":"Короткий прогноз BTC и TRUMP"},
+        {"command":"detail","description":"Подробный анализ рынка"},
         {"command":"calc","description":"Калькулятор сделки"},
         {"command":"stats","description":"Статистика сигналов"},
         {"command":"quality","description":"Проверка точности направления"},
@@ -125,6 +126,49 @@ def indicators(rows):
             "atr":wilder(tr,14),"vol":v[-1]/max(st.mean(v[-21:-1]),1e-12),
             "bb_low":mid-2*sd,"bb_high":mid+2*sd}
 
+def short_report(symbol, side, stamp, p, risk, long, short, guard, trend):
+    pair=symbol[:-4]+"/USDT" if symbol.endswith("USDT") else symbol
+    l,s=sum(long),sum(short)
+    lines=[pair+" | "+stamp,
+           {"LONG":"🟢 LONG — сценарий роста (тест)",
+            "SHORT":"🔴 SHORT — сценарий падения (тест)",
+            "WAIT":"⚪ ЖДАТЬ — вход не подтверждён"}[side],
+           f"LONG {l}/6 | SHORT {s}/6",
+           f"Цена закрытия: {p:.8g} USDT"]
+    if side=="WAIT":
+        if guard:
+            lines.append("Причина: "+guard)
+        elif max(l,s)==6:
+            lines.append("Причина: не пройдена проверка риска.")
+        elif l==s:
+            lines.append("Причина: нет явного перевеса.")
+        else:
+            bias,checks=("роста",long) if l>s else ("падения",short)
+            names=["тренд 4ч","сила тренда 1ч","направление цены","импульс","объём","пробой уровня"]
+            missing=[name for name,ok in zip(names,checks) if not ok]
+            lines.append("Больше условий в пользу "+bias+".")
+            lines.append("Не подтверждены: "+", ".join(missing)+".")
+    else:
+        sign=1 if side=="LONG" else -1
+        lines.extend(["Причина: все 6 условий совпали.",
+                      f"Виртуальный вход: {p:.8g}",
+                      f"Стоп (SL): {p-sign*risk:.8g}",
+                      f"Цель (TP1): {p+sign*2*risk:.8g}",
+                      f"Цель (TP2): {p+sign*3*risk:.8g}"])
+        if guard: lines.append(guard)
+    lines.append("Стратегия не прошла тест. Только демо; баллы — не вероятность прибыли.")
+    return "\n".join(lines)
+
+def selected_pairs(parts):
+    if len(parts)==1:
+        return None
+    if len(parts)!=2:
+        raise ValueError("Укажи BTC или TRUMP.")
+    name=parts[1].upper().replace("/","")
+    if name in ("BTC","TRUMP"): name+="USDT"
+    if name not in SYMBOLS: raise ValueError("Доступны BTC и TRUMP.")
+    return [name]
+
 def analyze(symbol, details=None):
     rows = candles(symbol,"15m")
     a = indicators(rows)
@@ -191,7 +235,7 @@ def analyze(symbol, details=None):
             missing = [name for name, ok in zip(names, checks) if not ok]
             out += "\nБольше условий за "+bias+", но это не сигнал входа.\nНе хватает: "+", ".join(missing)+"."
         out += "\n\nИтог: пропустить вход по этой стратегии и дождаться нового анализа."
-    elif a["atr"] > 0:
+    elif math.isfinite(a["atr"]) and a["atr"] > 0 and p>4.5*a["atr"]:
         risk = 1.5*a["atr"]
         sign = 1 if side=="LONG" else -1
         out += f"\n\nПлан виртуальной сделки:\nВход (цена свечи): {p:.8g}\nStop Loss (ограничение убытка): {p-sign*risk:.8g}\nTake Profit 1 (цель): {p+sign*2*risk:.8g}\nTake Profit 2 (цель): {p+sign*3*risk:.8g}\nРиск/цель: 1:2 / 1:3 до комиссий.\n\nИтог: все условия совпали; можно проверить сценарий на демо, не на реальных деньгах."
@@ -204,7 +248,7 @@ def analyze(symbol, details=None):
     out += market_context.report(ctx,extra,side).replace("не новые условия входа", "не дополнительные баллы")
     out += orderflow.report(flow)
     if details is not None:
-        details.update(ref=p, risk=1.5*a["atr"], long_score=sum(long), short_score=sum(short), flow={**flow, **extra})
+        details.update(ref=p, risk=1.5*a["atr"], long_score=sum(long), short_score=sum(short), flow={**flow, **extra}, brief=short_report(symbol,side,stamp,p,1.5*a["atr"],long,short,guard,trend))
     return side,out,rows[-1][6]
 
 def refresh_journal():
@@ -215,7 +259,7 @@ def refresh_quality():
         lambda symbol,start,end: request(BASE+"/fapi/v1/klines",{"symbol":symbol,"interval":"1m","startTime":start,"endTime":end,"limit":1000}),
         SYMBOLS)
 
-def scan(report_all=False, selected=None):
+def scan(report_all=False, selected=None, detailed=False):
     try:
         for error in refresh_journal():
             print("Journal: "+error, flush=True)
@@ -233,7 +277,7 @@ def scan(report_all=False, selected=None):
             except (OSError, ValueError, orderflow.sqlite3.Error) as exc:
                 print("Observation store: "+type(exc).__name__,flush=True)
             if CHAT and TOKEN and (report_all or side!="WAIT"):
-                send("ALMAR INTELLIGENCE 8.0 | ИССЛЕДОВАНИЕ\n\n"+msg+"\n\nСтратегия TREND 6 не прошла годовой тест. Только виртуальная проверка.")
+                send(("ALMAR INTELLIGENCE 8.0 | ИССЛЕДОВАНИЕ\n\n"+msg+"\n\nСтратегия TREND 6 не прошла годовой тест. Только виртуальная проверка.") if detailed else details["brief"])
                 if side != "WAIT":
                     try:
                         journal.register(symbol, side, stamp, details["ref"], details["risk"], strategy_id="trend6-v1")
@@ -241,6 +285,11 @@ def scan(report_all=False, selected=None):
                         print("Journal unavailable: "+type(exc).__name__, flush=True)
         except (RuntimeError,ValueError,KeyError,IndexError,TypeError) as exc:
             print(f"{symbol}: {type(exc).__name__}: {exc}", flush=True)
+            if report_all and CHAT and TOKEN:
+                try:
+                    send(f"{symbol} | ⚪ Анализ недоступен: не удалось получить или обработать данные. Повтори запрос позже.")
+                except RuntimeError:
+                    pass
 
     try:
         for error in refresh_quality():
@@ -294,7 +343,14 @@ def main():
         orderflow.self_test()
         forecast_review.self_test()
         learning.self_test()
-        assert [x["command"] for x in bot_commands()]==["scan","calc","stats","quality","learn","start"]
+        assert selected_pairs(["/scan","btc"])==["BTCUSDT"]
+        assert selected_pairs(["/detail","TRUMP/USDT"])==["TRUMPUSDT"]
+        brief=short_report("BTCUSDT","WAIT","12.12 20:00 UTC+5",100,1,[True]*5+[False],[False]*6,"","")
+        assert "LONG 5/6" in brief and "пробой уровня" in brief and "Виртуальный вход" not in brief
+        brief=short_report("BTCUSDT","SHORT","12.12 20:00 UTC+5",100,1,[False]*6,[True]*6,"","")
+        assert "Стоп (SL): 101" in brief and "Цель (TP1): 98" in brief
+        assert "Только демо" in brief
+        assert [x["command"] for x in bot_commands()]==["scan","detail","calc","stats","quality","learn","start"]
         from unittest.mock import patch
         with patch("urllib.request.urlopen", side_effect=http.client.RemoteDisconnected("test")) as mock, patch("time.sleep"):
             try:
@@ -324,7 +380,7 @@ def main():
     except RuntimeError as exc:
         print("Telegram menu: "+str(exc),flush=True)
     try:
-        send("ALMAR INTELLIGENCE 7.0: команды доступны в меню Telegram. Ручной режим, стратегия экспериментальная.", {"remove_keyboard":True})
+        send("ALMAR INTELLIGENCE 8.0: команды доступны в меню Telegram. Ручной режим, стратегия экспериментальная.", {"remove_keyboard":True})
     except RuntimeError as exc:
         print("Startup notification: "+str(exc),flush=True)
     next_scan=0
@@ -384,10 +440,15 @@ def main():
                         send(calc_message(parts))
                     except ValueError as exc:
                         send("Ошибка расчёта: "+str(exc))
-                elif cmd=="/scan":
-                    scan(True)
+                elif cmd in ("/scan","/detail"):
+                    try:
+                        pairs=selected_pairs(parts)
+                    except ValueError as exc:
+                        send(str(exc))
+                    else:
+                        scan(True,pairs,detailed=(cmd=="/detail"))
                 elif cmd=="/start":
-                    send("Меню: /scan — анализ рынка; /calc — калькулятор; /stats — статистика; /quality — проверка направления; /learn — обучение модели; /start — помощь. Проверка каждые 15 минут. Бот не открывает сделки.", {"remove_keyboard":True})
+                    send("Меню: /scan — короткий прогноз; /detail — подробный анализ; /calc — калькулятор; /stats — статистика; /quality — проверка направления; /learn — обучение модели; /start — помощь. Проверка каждые 15 минут. Бот не открывает сделки.", {"remove_keyboard":True})
         except RuntimeError as exc:
             print(str(exc),flush=True)
             time.sleep(10)
