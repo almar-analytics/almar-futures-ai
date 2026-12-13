@@ -11,6 +11,7 @@ import market_insight
 import live_insight
 import volume_research
 import news_insight
+import depth_monitor
 import os
 import time
 import math
@@ -72,6 +73,7 @@ def bot_commands():
         {"command":"anomalies","description":"Результаты после аномальных объёмов"},
         {"command":"news","description":"Последние новости крипторынка"},
         {"command":"sentiment","description":"Индекс страха и жадности BTC"},
+        {"command":"whales","description":"Крупные уровни и активность сделок"},
         {"command":"start","description":"Главное меню"}
     ]
 
@@ -259,10 +261,12 @@ def analyze(symbol, details=None):
     out += market_context.report(ctx,extra,side).replace("не новые условия входа", "не дополнительные баллы")
     out += orderflow.report(flow)
     insight = market_insight.diagnostics(rows,ctx)
+    depth = depth_monitor.current(symbol)
+    depth_monitor.remember_flow(symbol,flow)
     notes = live_insight.anomaly(symbol,rows,insight)
     out += market_insight.describe(insight)
     if details is not None:
-        details.update(ref=p, risk=1.5*a["atr"], long_score=sum(long), short_score=sum(short), flow={**flow, **extra, **insight}, notes=notes, candle_move=100*(p/float(rows[-1][1])-1), volume_ratio=insight["volume_ratio"], brief=short_report(symbol,side,stamp,p,1.5*a["atr"],long,short,guard,trend))
+        details.update(ref=p, risk=1.5*a["atr"], long_score=sum(long), short_score=sum(short), flow={**flow, **extra, **insight, **depth, "flow_agreement":depth_monitor.flow_bias(flow)}, notes=notes, candle_move=100*(p/float(rows[-1][1])-1), volume_ratio=insight["volume_ratio"], brief=short_report(symbol,side,stamp,p,1.5*a["atr"],long,short,guard,trend))
     return side,out,rows[-1][6]
 
 def refresh_journal():
@@ -295,7 +299,7 @@ def scan(report_all=False, selected=None, detailed=False):
                 notice=live_insight.alert(symbol,stamp,details["notes"],details["brief"],
                                           details["candle_move"],details["volume_ratio"])
             if CHAT and TOKEN and (report_all or side!="WAIT" or notice):
-                send(notice or (("ALMAR INTELLIGENCE 12.0 | ИССЛЕДОВАНИЕ\n\n"+msg+"\n\nСтратегия TREND 6 не прошла годовой тест. Только виртуальная проверка.") if detailed else details["brief"]))
+                send(notice or (("ALMAR INTELLIGENCE 13.0 | ИССЛЕДОВАНИЕ\n\n"+msg+"\n\nСтратегия TREND 6 не прошла годовой тест. Только виртуальная проверка.") if detailed else details["brief"]))
                 if side != "WAIT":
                     try:
                         journal.register(symbol, side, stamp, details["ref"], details["risk"], strategy_id="trend6-v1")
@@ -365,6 +369,7 @@ def main():
         live_insight.self_test()
         volume_research.self_test()
         news_insight.self_test()
+        depth_monitor.self_test()
         assert selected_pairs(["/scan","btc"])==["BTCUSDT"]
         assert selected_pairs(["/detail","TRUMP/USDT"])==["TRUMPUSDT"]
         brief=short_report("BTCUSDT","WAIT","12.12 20:00 UTC+5",100,1,[True]*5+[False],[False]*6,"","")
@@ -372,7 +377,7 @@ def main():
         brief=short_report("BTCUSDT","SHORT","12.12 20:00 UTC+5",100,1,[False]*6,[True]*6,"","")
         assert "Стоп (SL): 101" in brief and "Цель (TP1): 98" in brief
         assert "Только демо" in brief
-        assert [x["command"] for x in bot_commands()]==["scan","detail","calc","stats","quality","learn","weights","correlation","forecast","liquidations","anomalies","news","sentiment","start"]
+        assert [x["command"] for x in bot_commands()]==["scan","detail","calc","stats","quality","learn","weights","correlation","forecast","liquidations","anomalies","news","sentiment","whales","start"]
         from unittest.mock import patch
         with patch("urllib.request.urlopen", side_effect=http.client.RemoteDisconnected("test")) as mock, patch("time.sleep"):
             try:
@@ -390,7 +395,7 @@ def main():
             else:
                 raise AssertionError("Network error not handled")
             assert mock.call_count == 1
-        print("Indicator, calculator, journal, network, market context, order flow, forecast review, learning, market insight, live insight, volume research and news smoke tests OK")
+        print("Indicator, calculator, journal, network, market context, order flow, forecast review, learning, market insight, live insight, volume research, news and depth monitor smoke tests OK")
         return
     if args.once:
         scan(True)
@@ -402,10 +407,11 @@ def main():
     except RuntimeError as exc:
         print("Telegram menu: "+str(exc),flush=True)
     try:
-        send("ALMAR INTELLIGENCE 12.0: команды доступны в меню Telegram. Ручной режим, стратегия экспериментальная.", {"remove_keyboard":True})
+        send("ALMAR INTELLIGENCE 13.0: команды доступны в меню Telegram. Ручной режим, стратегия экспериментальная.", {"remove_keyboard":True})
     except RuntimeError as exc:
         print("Startup notification: "+str(exc),flush=True)
     live_insight.start()
+    depth_monitor.start(lambda s: request(BASE+"/fapi/v1/depth",{"symbol":s,"limit":100}))
     next_scan=0
     offset=0
     while True:
@@ -439,7 +445,13 @@ def main():
                 raw={"Анализ всех монет":"/scan","Статистика":"/stats","Калькулятор":"/calc","Помощь":"/start"}.get(raw,raw)
                 parts=raw.split()
                 cmd=parts[0].split("@")[0] if parts else ""
-                if cmd=="/news":
+                if cmd=="/whales":
+                    try:
+                        pairs=selected_pairs(parts) or SYMBOLS
+                        send("\n\n".join(depth_monitor.report(s) for s in pairs))
+                    except (ValueError, KeyError):
+                        send("Доступны /whales BTC и /whales TRUMP.")
+                elif cmd=="/news":
                     try:
                         pairs=selected_pairs(parts)
                         send(news_insight.news_report(pairs[0] if pairs else None))
@@ -509,7 +521,7 @@ def main():
                     else:
                         scan(True,pairs,detailed=(cmd=="/detail"))
                 elif cmd=="/start":
-                    send("Меню: /scan — короткий прогноз; /detail — подробный анализ; /calc — калькулятор; /stats — статистика; /quality — проверка направления; /learn — обучение модели; /weights — веса; /correlation — связь монет; /forecast — прогноз модели; /liquidations — ликвидации; /anomalies — исследование объёмов; /news — новости; /sentiment — настроения BTC; /start — помощь. Проверка каждые 15 минут. Бот не открывает сделки.", {"remove_keyboard":True})
+                    send("Меню: /scan — короткий прогноз; /detail — подробный анализ; /calc — калькулятор; /stats — статистика; /quality — проверка направления; /learn — обучение модели; /weights — веса; /correlation — связь монет; /forecast — прогноз модели; /liquidations — ликвидации; /anomalies — исследование объёмов; /news — новости; /sentiment — настроения BTC; /whales — крупные уровни; /start — помощь. Проверка каждые 15 минут. Бот не открывает сделки.", {"remove_keyboard":True})
         except RuntimeError as exc:
             print(str(exc),flush=True)
             time.sleep(10)
