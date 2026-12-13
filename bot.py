@@ -14,6 +14,7 @@ import news_insight
 import depth_monitor
 import liquidity_map
 import level_reactions
+import regime_research
 import os
 import time
 import math
@@ -75,7 +76,8 @@ SECTIONS={
                 [("📰 Новости","news"),("🌡 Настроения BTC","sentiment")],
                 [("Связь BTC и TRUMP","correlation")]],
     "stats":[[("Точность направления","quality"),("Веса модели","weights")],
-             [("Аномальные объёмы","anomalies"),("Реакции на зоны","levels")]],
+             [("Аномальные объёмы","anomalies"),("Реакции на зоны","levels")],
+             [("Режимы рынка","regimes")]],
     "forecast":[[("Обучение ИИ","learn"),("Веса модели","weights")]],
 }
 MENU_ACTIONS={command for rows in SECTIONS.values() for row in rows for _,command in row}
@@ -273,6 +275,7 @@ def analyze(symbol, details=None):
     out += market_context.report(ctx,extra,side).replace("не новые условия входа", "не дополнительные баллы")
     out += orderflow.report(flow)
     insight = market_insight.diagnostics(rows,ctx)
+    insight["volatility_ratio_v1"]=regime_research.volatility(rows)
     depth = depth_monitor.current(symbol)
     depth_monitor.remember_flow(symbol,flow)
     notes = live_insight.anomaly(symbol,rows,insight)
@@ -311,7 +314,7 @@ def scan(report_all=False, selected=None, detailed=False):
                 notice=live_insight.alert(symbol,stamp,details["notes"],details["brief"],
                                           details["candle_move"],details["volume_ratio"])
             if CHAT and TOKEN and (report_all or side!="WAIT" or notice):
-                send(notice or (("ALMAR INTELLIGENCE 15.1 | ИССЛЕДОВАНИЕ\n\n"+msg+"\n\nСтратегия TREND 6 не прошла годовой тест. Только виртуальная проверка.") if detailed else details["brief"]))
+                send(notice or (("ALMAR INTELLIGENCE 16.0 | ИССЛЕДОВАНИЕ\n\n"+msg+"\n\nСтратегия TREND 6 не прошла годовой тест. Только виртуальная проверка.") if detailed else details["brief"]))
                 if side != "WAIT":
                     try:
                         journal.register(symbol, side, stamp, details["ref"], details["risk"], strategy_id="trend6-v1")
@@ -384,6 +387,7 @@ def main():
         depth_monitor.self_test()
         liquidity_map.self_test()
         level_reactions.self_test()
+        regime_research.self_test()
         assert selected_pairs(["/scan","btc"])==["BTCUSDT"]
         assert selected_pairs(["/detail","TRUMP/USDT"])==["TRUMPUSDT"]
         brief=short_report("BTCUSDT","WAIT","12.12 20:00 UTC+5",100,1,[True]*5+[False],[False]*6,"","")
@@ -395,7 +399,7 @@ def main():
         assert callback_command("menu:detail")=="/detail"
         assert callback_command("menu:calc") is None
         assert callback_command("menu:unknown") is None
-        assert set(MENU_ACTIONS)=={"detail","liquidations","whales","liquidity","news","sentiment","correlation","quality","weights","anomalies","levels","learn"}
+        assert set(MENU_ACTIONS)=={"detail","liquidations","whales","liquidity","news","sentiment","correlation","quality","weights","anomalies","levels","learn","regimes"}
         for section in SECTIONS:
             assert all(callback_command(b["callback_data"]) for row in section_menu(section)["inline_keyboard"] for b in row)
         from unittest.mock import patch
@@ -415,7 +419,7 @@ def main():
             else:
                 raise AssertionError("Network error not handled")
             assert mock.call_count == 1
-        print("Indicator, calculator, journal, network, market context, order flow, forecast review, learning, market insight, live insight, volume research, news, depth monitor, liquidity map and level reactions smoke tests OK")
+        print("Indicator, calculator, journal, network, market context, order flow, forecast review, learning, market insight, live insight, volume research, news, depth monitor, liquidity map, level reactions and regime research smoke tests OK")
         return
     if args.once:
         scan(True)
@@ -427,7 +431,7 @@ def main():
     except RuntimeError as exc:
         print("Telegram menu: "+str(exc),flush=True)
     try:
-        send("ALMAR INTELLIGENCE 15.1: команды доступны в меню Telegram. Ручной режим, стратегия экспериментальная.", {"remove_keyboard":True})
+        send("ALMAR INTELLIGENCE 16.0: команды доступны в меню Telegram. Ручной режим, стратегия экспериментальная.", {"remove_keyboard":True})
     except RuntimeError as exc:
         print("Startup notification: "+str(exc),flush=True)
     live_insight.start()
@@ -476,6 +480,14 @@ def main():
                 cmd=parts[0].split("@")[0] if parts else ""
                 if cmd=="/analysis":
                     send("📊 Аналитика рынка | выбери отчёт",section_menu("analysis"))
+                elif cmd=="/regimes":
+                    try:
+                        pairs=selected_pairs(parts) or SYMBOLS
+                        errors=refresh_quality()
+                        for s in pairs:
+                            send(regime_research.report(s)+("\nЧасть исходов недоступна." if errors else ""))
+                    except (OSError, ValueError, orderflow.sqlite3.Error):
+                        send("Исследование режимов пока недоступно.")
                 elif cmd=="/levels":
                     try:
                         send(level_reactions.report(selected_pairs(parts) or SYMBOLS))
