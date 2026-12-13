@@ -33,10 +33,17 @@ TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 CHAT = os.getenv("TELEGRAM_CHAT_ID", "")
 PERIOD = 900
 AUTO_LAST = {}
+AUTO_DIRECTION = {}
+AUTO_REPEAT = 3600  # repeat same direction no more often than hourly
 ZONE_RECHECK_DELAY = 330  # allow the sampled five-minute reaction to be recorded
 
 def auto_ready(last, now):
     return last is None or now-last >= PERIOD
+
+def should_notify(direction, last, previous_direction, now):
+    # No automatic WAIT/anomaly-only notices. Direction changes still obey cooldown.
+    return direction in (-1,1) and auto_ready(last,now) and (
+        previous_direction!=direction or last is None or now-last>=AUTO_REPEAT)
 
 def zone_notice_symbols(notices):
     return {symbol for notice in notices for symbol in SYMBOLS
@@ -331,18 +338,19 @@ def scan(report_all=False, selected=None, detailed=False, event_symbols=()):
             except (OSError, ValueError, orderflow.sqlite3.Error) as exc:
                 print("Observation store: "+type(exc).__name__,flush=True)
             notice=None
-            allowed=auto_ready(AUTO_LAST.get(symbol),time.monotonic())
             combined_direction=details["flow"]["combined_v1"]
+            allowed=should_notify(combined_direction,AUTO_LAST.get(symbol),AUTO_DIRECTION.get(symbol),time.monotonic())
             if CHAT and TOKEN and not report_all and allowed:
                 notice=live_insight.alert(symbol,stamp,details["notes"],details["brief"],
                                           details["candle_move"],details["volume_ratio"])
-            if CHAT and TOKEN and (report_all or (allowed and (combined_direction or notice or symbol in event_symbols))):
-                body=notice or (("ALMAR INTELLIGENCE 20.0 | ИССЛЕДОВАНИЕ\n\n"+msg+"\n\nСтратегия TREND 6 не прошла годовой тест. Только виртуальная проверка.") if detailed else details["brief"])
+            if CHAT and TOKEN and (report_all or allowed):
+                body=notice or (("ALMAR INTELLIGENCE 20.1 | ИССЛЕДОВАНИЕ\n\n"+msg+"\n\nСтратегия TREND 6 не прошла годовой тест. Только виртуальная проверка.") if detailed else details["brief"])
                 if not report_all and symbol in event_symbols and not notice:
                     body="🔎 Проверка реакции на зону\n"+body
                 send(body)
                 if not report_all:
                     AUTO_LAST[symbol]=time.monotonic()
+                    AUTO_DIRECTION[symbol]=combined_direction
             # Continue the virtual TREND6 journal even when a notification is suppressed.
             if CHAT and TOKEN and side != "WAIT":
                 try:
@@ -421,6 +429,12 @@ def main():
         big_trades.self_test()
         combined_scan.self_test()
         assert auto_ready(None,0) and auto_ready(0,900) and not auto_ready(0,899)
+        assert not should_notify(0,None,None,0)
+        assert should_notify(1,None,None,0)
+        assert not should_notify(1,0,1,3599)
+        assert should_notify(1,0,1,3600)
+        assert not should_notify(-1,0,1,899)
+        assert should_notify(-1,0,1,900)
         assert zone_notice_symbols(["🔎 BTCUSDT | 18:00","🔎 BTCUSDT | 18:01","🔎 TRUMPUSDT | 18:01","unknown"])==set(SYMBOLS)
         assert selected_pairs(["/scan","btc"])==["BTCUSDT"]
         assert selected_pairs(["/detail","TRUMP/USDT"])==["TRUMPUSDT"]
@@ -465,7 +479,7 @@ def main():
     except RuntimeError as exc:
         print("Telegram menu: "+str(exc),flush=True)
     try:
-        send("ALMAR INTELLIGENCE 20.0: команды доступны в меню Telegram. Ручной режим, стратегия экспериментальная.", {"remove_keyboard":True})
+        send("ALMAR INTELLIGENCE 20.1: команды доступны в меню Telegram. Ручной режим, стратегия экспериментальная.", {"remove_keyboard":True})
     except RuntimeError as exc:
         print("Startup notification: "+str(exc),flush=True)
     big_trades.start(lambda s: request(BASE+"/fapi/v1/openInterest",{"symbol":s}))
