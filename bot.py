@@ -9,6 +9,7 @@ import forecast_review
 import learning
 import market_insight
 import live_insight
+import volume_research
 import os
 import time
 import math
@@ -67,6 +68,7 @@ def bot_commands():
         {"command":"correlation","description":"Связь BTC и TRUMP"},
         {"command":"forecast","description":"Прогноз обучаемой модели"},
         {"command":"liquidations","description":"Ликвидации LONG и SHORT"},
+        {"command":"anomalies","description":"Результаты после аномальных объёмов"},
         {"command":"start","description":"Главное меню"}
     ]
 
@@ -290,7 +292,7 @@ def scan(report_all=False, selected=None, detailed=False):
                 notice=live_insight.alert(symbol,stamp,details["notes"],details["brief"],
                                           details["candle_move"],details["volume_ratio"])
             if CHAT and TOKEN and (report_all or side!="WAIT" or notice):
-                send(notice or (("ALMAR INTELLIGENCE 10.1 | ИССЛЕДОВАНИЕ\n\n"+msg+"\n\nСтратегия TREND 6 не прошла годовой тест. Только виртуальная проверка.") if detailed else details["brief"]))
+                send(notice or (("ALMAR INTELLIGENCE 11.0 | ИССЛЕДОВАНИЕ\n\n"+msg+"\n\nСтратегия TREND 6 не прошла годовой тест. Только виртуальная проверка.") if detailed else details["brief"]))
                 if side != "WAIT":
                     try:
                         journal.register(symbol, side, stamp, details["ref"], details["risk"], strategy_id="trend6-v1")
@@ -358,6 +360,7 @@ def main():
         learning.self_test()
         market_insight.self_test()
         live_insight.self_test()
+        volume_research.self_test()
         assert selected_pairs(["/scan","btc"])==["BTCUSDT"]
         assert selected_pairs(["/detail","TRUMP/USDT"])==["TRUMPUSDT"]
         brief=short_report("BTCUSDT","WAIT","12.12 20:00 UTC+5",100,1,[True]*5+[False],[False]*6,"","")
@@ -365,7 +368,7 @@ def main():
         brief=short_report("BTCUSDT","SHORT","12.12 20:00 UTC+5",100,1,[False]*6,[True]*6,"","")
         assert "Стоп (SL): 101" in brief and "Цель (TP1): 98" in brief
         assert "Только демо" in brief
-        assert [x["command"] for x in bot_commands()]==["scan","detail","calc","stats","quality","learn","weights","correlation","forecast","liquidations","start"]
+        assert [x["command"] for x in bot_commands()]==["scan","detail","calc","stats","quality","learn","weights","correlation","forecast","liquidations","anomalies","start"]
         from unittest.mock import patch
         with patch("urllib.request.urlopen", side_effect=http.client.RemoteDisconnected("test")) as mock, patch("time.sleep"):
             try:
@@ -383,7 +386,7 @@ def main():
             else:
                 raise AssertionError("Network error not handled")
             assert mock.call_count == 1
-        print("Indicator, calculator, journal, network, market context, order flow, forecast review, learning, market insight and live insight smoke tests OK")
+        print("Indicator, calculator, journal, network, market context, order flow, forecast review, learning, market insight, live insight and volume research smoke tests OK")
         return
     if args.once:
         scan(True)
@@ -395,7 +398,7 @@ def main():
     except RuntimeError as exc:
         print("Telegram menu: "+str(exc),flush=True)
     try:
-        send("ALMAR INTELLIGENCE 10.1: команды доступны в меню Telegram. Ручной режим, стратегия экспериментальная.", {"remove_keyboard":True})
+        send("ALMAR INTELLIGENCE 11.0: команды доступны в меню Telegram. Ручной режим, стратегия экспериментальная.", {"remove_keyboard":True})
     except RuntimeError as exc:
         print("Startup notification: "+str(exc),flush=True)
     live_insight.start()
@@ -432,7 +435,17 @@ def main():
                 raw={"Анализ всех монет":"/scan","Статистика":"/stats","Калькулятор":"/calc","Помощь":"/start"}.get(raw,raw)
                 parts=raw.split()
                 cmd=parts[0].split("@")[0] if parts else ""
-                if cmd=="/forecast":
+                if cmd=="/anomalies":
+                    try:
+                        pairs=selected_pairs(parts) or SYMBOLS
+                        errors=refresh_quality()
+                        result=volume_research.report(pairs)
+                        if errors:
+                            result+="\nЧасть исходов пока недоступна."
+                        send(result)
+                    except (OSError, ValueError, orderflow.sqlite3.Error):
+                        send("Исследование объёмов недоступно. Проверь /learn или повтори запрос.")
+                elif cmd=="/forecast":
                     try:
                         send(live_insight.forecast(selected_pairs(parts) or SYMBOLS))
                     except (OSError, ValueError, orderflow.sqlite3.Error):
@@ -481,7 +494,7 @@ def main():
                     else:
                         scan(True,pairs,detailed=(cmd=="/detail"))
                 elif cmd=="/start":
-                    send("Меню: /scan — короткий прогноз; /detail — подробный анализ; /calc — калькулятор; /stats — статистика; /quality — проверка направления; /learn — обучение модели; /weights — веса; /correlation — связь монет; /forecast — прогноз модели; /liquidations — ликвидации; /start — помощь. Проверка каждые 15 минут. Бот не открывает сделки.", {"remove_keyboard":True})
+                    send("Меню: /scan — короткий прогноз; /detail — подробный анализ; /calc — калькулятор; /stats — статистика; /quality — проверка направления; /learn — обучение модели; /weights — веса; /correlation — связь монет; /forecast — прогноз модели; /liquidations — ликвидации; /anomalies — исследование объёмов; /start — помощь. Проверка каждые 15 минут. Бот не открывает сделки.", {"remove_keyboard":True})
         except RuntimeError as exc:
             print(str(exc),flush=True)
             time.sleep(10)
