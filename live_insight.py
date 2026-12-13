@@ -106,11 +106,29 @@ def anomaly(symbol,rows,insight):
     if ratio is not None and ratio>=3: notes.append(f"объём {ratio:.1f}x медианы")
     return notes
 
-def alert(symbol,stamp,notes):
-    if not notes or ALERTED.get(symbol)==stamp: return None
-    if int(time.time()*1000)-stamp>120000: return None
+def compact_liquidations(symbol,now=None):
+    now=int(time.time()*1000) if now is None else now
+    with LOCK:
+        connected=STATE["connected"]
+        since=STATE["since"]
+        heartbeat=STATE["heartbeat"].get(symbol,0)
+        rows=[r for r in EVENTS if r[1]==symbol and now-WINDOW<=r[0]<=now]
+    l=sum(r[2]=="LONG" for r in rows)
+    s=sum(r[2]=="SHORT" for r in rows)
+    fresh=connected and 0<=now-heartbeat<=15000
+    coverage=min(900,max(0,(now-since)//1000)) if fresh else 0
+    status="поток неполный/не подтверждён" if not fresh else f"подключение {coverage}/900 сек"
+    return f"Ликвидации за последние 15 мин: LONG {l} | SHORT {s} (снимки, не полный рынок; {status})."
+
+def alert(symbol,stamp,notes,brief,move,ratio,now=None):
+    now=int(time.time()*1000) if now is None else now
+    if not notes or ALERTED.get(symbol)==stamp or not 0<=now-stamp<=120000:
+        return None
     ALERTED[symbol]=stamp
-    return "⚠ "+symbol+" | необычная активность\n"+", ".join(notes)+".\nНе сигнал входа."
+    activity=f"Цена за свечу 15м: {move:+.2f}%."
+    activity+="\n"+(f"Объём: {ratio:.1f}x медианы." if ratio is not None else "Объём: нет данных.")
+    return ("⚠ Необычная активность\n"+brief+"\n\n"+activity+"\n"+
+            compact_liquidations(symbol,now)+"\nАномалия сама по себе не сигнал входа.")
 
 def forecast(symbols):
     if not orderflow.DB.exists(): return "ИИ: пока нет наблюдений."
@@ -145,3 +163,11 @@ def self_test():
     assert parse_event(e,1000)[2]=="SHORT"
     assert len(anomaly("BTCUSDT",[[0,100,103,99,102]],{"volume_ratio":4}))==2
     assert not anomaly("TRUMPUSDT",[[0,100,102,99,101]],{"volume_ratio":1})
+
+    stamp=2000000
+    notice=alert("BTCUSDT",stamp,["volume"],"BTC/USDT\n⚪ ЖДАТЬ\nLONG 3/6 | SHORT 1/6",.25,11.9,now=stamp+1)
+    assert "11.9x" in notice and "+0.25%" in notice and "LONG 3/6" in notice
+    assert "снимки, не полный рынок" in notice and "поток неполный" in notice
+    assert alert("BTCUSDT",stamp,["volume"],"test",.25,11.9,now=stamp+2) is None
+    assert alert("TRUMPUSDT",stamp,["volume"],"test",.25,11.9,now=stamp+120001) is None
+    ALERTED.clear()
