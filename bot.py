@@ -12,6 +12,7 @@ import live_insight
 import volume_research
 import news_insight
 import depth_monitor
+import liquidity_map
 import os
 import time
 import math
@@ -74,6 +75,7 @@ def bot_commands():
         {"command":"news","description":"Последние новости крипторынка"},
         {"command":"sentiment","description":"Индекс страха и жадности BTC"},
         {"command":"whales","description":"Крупные уровни и активность сделок"},
+        {"command":"liquidity","description":"Карта видимых зон ликвидности"},
         {"command":"start","description":"Главное меню"}
     ]
 
@@ -299,7 +301,7 @@ def scan(report_all=False, selected=None, detailed=False):
                 notice=live_insight.alert(symbol,stamp,details["notes"],details["brief"],
                                           details["candle_move"],details["volume_ratio"])
             if CHAT and TOKEN and (report_all or side!="WAIT" or notice):
-                send(notice or (("ALMAR INTELLIGENCE 13.0 | ИССЛЕДОВАНИЕ\n\n"+msg+"\n\nСтратегия TREND 6 не прошла годовой тест. Только виртуальная проверка.") if detailed else details["brief"]))
+                send(notice or (("ALMAR INTELLIGENCE 14.0 | ИССЛЕДОВАНИЕ\n\n"+msg+"\n\nСтратегия TREND 6 не прошла годовой тест. Только виртуальная проверка.") if detailed else details["brief"]))
                 if side != "WAIT":
                     try:
                         journal.register(symbol, side, stamp, details["ref"], details["risk"], strategy_id="trend6-v1")
@@ -370,6 +372,7 @@ def main():
         volume_research.self_test()
         news_insight.self_test()
         depth_monitor.self_test()
+        liquidity_map.self_test()
         assert selected_pairs(["/scan","btc"])==["BTCUSDT"]
         assert selected_pairs(["/detail","TRUMP/USDT"])==["TRUMPUSDT"]
         brief=short_report("BTCUSDT","WAIT","12.12 20:00 UTC+5",100,1,[True]*5+[False],[False]*6,"","")
@@ -377,7 +380,7 @@ def main():
         brief=short_report("BTCUSDT","SHORT","12.12 20:00 UTC+5",100,1,[False]*6,[True]*6,"","")
         assert "Стоп (SL): 101" in brief and "Цель (TP1): 98" in brief
         assert "Только демо" in brief
-        assert [x["command"] for x in bot_commands()]==["scan","detail","calc","stats","quality","learn","weights","correlation","forecast","liquidations","anomalies","news","sentiment","whales","start"]
+        assert [x["command"] for x in bot_commands()]==["scan","detail","calc","stats","quality","learn","weights","correlation","forecast","liquidations","anomalies","news","sentiment","whales","liquidity","start"]
         from unittest.mock import patch
         with patch("urllib.request.urlopen", side_effect=http.client.RemoteDisconnected("test")) as mock, patch("time.sleep"):
             try:
@@ -395,7 +398,7 @@ def main():
             else:
                 raise AssertionError("Network error not handled")
             assert mock.call_count == 1
-        print("Indicator, calculator, journal, network, market context, order flow, forecast review, learning, market insight, live insight, volume research, news and depth monitor smoke tests OK")
+        print("Indicator, calculator, journal, network, market context, order flow, forecast review, learning, market insight, live insight, volume research, news, depth monitor and liquidity map smoke tests OK")
         return
     if args.once:
         scan(True)
@@ -407,7 +410,7 @@ def main():
     except RuntimeError as exc:
         print("Telegram menu: "+str(exc),flush=True)
     try:
-        send("ALMAR INTELLIGENCE 13.0: команды доступны в меню Telegram. Ручной режим, стратегия экспериментальная.", {"remove_keyboard":True})
+        send("ALMAR INTELLIGENCE 14.0: команды доступны в меню Telegram. Ручной режим, стратегия экспериментальная.", {"remove_keyboard":True})
     except RuntimeError as exc:
         print("Startup notification: "+str(exc),flush=True)
     live_insight.start()
@@ -445,7 +448,13 @@ def main():
                 raw={"Анализ всех монет":"/scan","Статистика":"/stats","Калькулятор":"/calc","Помощь":"/start"}.get(raw,raw)
                 parts=raw.split()
                 cmd=parts[0].split("@")[0] if parts else ""
-                if cmd=="/whales":
+                if cmd=="/liquidity":
+                    try:
+                        pairs=selected_pairs(parts) or SYMBOLS
+                        send("\n\n".join(liquidity_map.report(s) for s in pairs))
+                    except (ValueError, KeyError, ArithmeticError):
+                        send("Доступны /liquidity BTC и /liquidity TRUMP. Проверь свежесть данных.")
+                elif cmd=="/whales":
                     try:
                         pairs=selected_pairs(parts) or SYMBOLS
                         send("\n\n".join(depth_monitor.report(s) for s in pairs))
@@ -521,7 +530,7 @@ def main():
                     else:
                         scan(True,pairs,detailed=(cmd=="/detail"))
                 elif cmd=="/start":
-                    send("Меню: /scan — короткий прогноз; /detail — подробный анализ; /calc — калькулятор; /stats — статистика; /quality — проверка направления; /learn — обучение модели; /weights — веса; /correlation — связь монет; /forecast — прогноз модели; /liquidations — ликвидации; /anomalies — исследование объёмов; /news — новости; /sentiment — настроения BTC; /whales — крупные уровни; /start — помощь. Проверка каждые 15 минут. Бот не открывает сделки.", {"remove_keyboard":True})
+                    send("Меню: /scan — короткий прогноз; /detail — подробный анализ; /calc — калькулятор; /stats — статистика; /quality — проверка направления; /learn — обучение модели; /weights — веса; /correlation — связь монет; /forecast — прогноз модели; /liquidations — ликвидации; /anomalies — исследование объёмов; /news — новости; /sentiment — настроения BTC; /whales — крупные уровни; /liquidity — карта заявок; /start — помощь. Проверка каждые 15 минут. Бот не открывает сделки.", {"remove_keyboard":True})
         except RuntimeError as exc:
             print(str(exc),flush=True)
             time.sleep(10)
