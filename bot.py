@@ -285,6 +285,11 @@ def analyze(symbol, details=None):
     out += market_insight.describe(insight)
     combined, combined_metrics = combined_scan.evaluate(symbol,sum(long),sum(short),flow,blocked=(side=="WAIT" and (max(sum(long),sum(short))==6 or bool(guard))))
     brief = pair+" | "+stamp+"\n"+combined+"\nTREND6: "+("ЖДАТЬ" if side=="WAIT" else side+" (демо)")
+    brief += f"\nЦена закрытия: {p:.8g} USDT"
+    if side!="WAIT" and combined_metrics["combined_v1"]==(1 if side=="LONG" else -1):
+        sign=1 if side=="LONG" else -1
+        risk=1.5*a["atr"]
+        brief+=f"\nВиртуальный вход: {p:.8g} | SL: {p-sign*risk:.8g} | TP1: {p+sign*2*risk:.8g} | TP2: {p+sign*3*risk:.8g}"
     out += "\n\n"+combined
     if details is not None:
         details.update(ref=p, risk=1.5*a["atr"], long_score=sum(long), short_score=sum(short), flow={**flow, **extra, **insight, **depth, "flow_agreement":depth_monitor.flow_bias(flow), **combined_metrics}, notes=notes, candle_move=100*(p/float(rows[-1][1])-1), volume_ratio=insight["volume_ratio"], brief=brief)
