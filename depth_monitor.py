@@ -61,7 +61,7 @@ def current(symbol):
         rows=list(HISTORY[symbol])
     return summarize(rows,int(time.time()*1000))
 
-def run(fetch):
+def run(fetch, on_sample=None):
     while True:
         started=time.monotonic()
         for s in SYMBOLS:
@@ -70,14 +70,21 @@ def run(fetch):
                 row=snapshot(raw,int(time.time()*1000))
                 with LOCK:
                     hist=HISTORY[s]
-                    if not hist or row["ts"]>hist[-1]["ts"]:
+                    previous=hist[-1] if hist else None
+                    accepted=previous is None or row["ts"]>previous["ts"]
+                    if accepted:
                         hist.append(row)
+                if accepted and on_sample is not None:
+                    try:
+                        on_sample(s,previous,row)
+                    except Exception as exc:
+                        print("Level research: "+type(exc).__name__,flush=True)
             except (RuntimeError, OSError, ValueError, KeyError, TypeError, IndexError, ArithmeticError):
                 pass
         time.sleep(max(1,INTERVAL-(time.monotonic()-started)))
 
-def start(fetch):
-    threading.Thread(target=run,args=(fetch,),daemon=True,name="depth-sampler").start()
+def start(fetch,on_sample=None):
+    threading.Thread(target=run,args=(fetch,on_sample),daemon=True,name="depth-sampler").start()
 
 def flow_bias(flow):
     cvd=flow.get("cvd1_pct")
