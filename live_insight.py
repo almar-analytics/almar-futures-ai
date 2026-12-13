@@ -8,6 +8,7 @@ import time
 from contextlib import closing
 from datetime import datetime, timezone, timedelta
 import learning
+import big_trades
 import orderflow
 import forecast_review
 
@@ -37,6 +38,9 @@ def on_message(ws,message):
     try:
         d=json.loads(message)["data"]
         now=int(time.time()*1000)
+        if d.get("e")=="aggTrade":
+            big_trades.observe(d,now)
+            return
         with LOCK:
             if d.get("e")=="markPriceUpdate" and d.get("s") in SYMBOLS and abs(now-int(d["E"]))<=15000:
                 STATE["heartbeat"][d["s"]]=now
@@ -60,7 +64,7 @@ def run_stream():
     except ImportError:
         with LOCK: STATE["status"]="не установлен websocket-client"
         return
-    streams="/".join(s.lower()+suffix for s in SYMBOLS for suffix in ("@forceOrder","@markPrice@1s"))
+    streams="/".join(s.lower()+suffix for s in SYMBOLS for suffix in ("@forceOrder","@markPrice@1s","@aggTrade"))
     url="wss://fstream.binance.com/market/stream?streams="+streams
     delay=5
     while True:
