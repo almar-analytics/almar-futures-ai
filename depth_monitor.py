@@ -120,3 +120,26 @@ def self_test():
     assert flow_bias({"cvd1_pct":12,"large_buy_pct":65})==1
     assert flow_bias({"cvd1_pct":12,"large_buy_pct":35})==0
     assert flow_bias({"cvd1_pct":-12,"large_buy_pct":35})==-1
+
+
+FLOW_CACHE={}
+
+def remember_flow(symbol,flow):
+    with LOCK:
+        FLOW_CACHE[symbol]=(int(time.time()*1000),dict(flow))
+
+def report(symbol):
+    now=int(time.time()*1000)
+    with LOCK:
+        cached=FLOW_CACHE.get(symbol)
+    flow=None
+    if cached and 0<=now-cached[0]<=900000:
+        candidate=cached[1]
+        if 0<=now-candidate.get("trade_time",0)<=900000:
+            flow=candidate
+    result=describe(symbol,current(symbol),flow)
+    if flow is not None:
+        result+=f"\nДанные активных сделок: возраст последней записи {(now-flow['trade_time'])//1000} сек."
+    else:
+        result+="\nНет свежей выборки активных сделок."
+    return result
