@@ -32,6 +32,15 @@ BASE = "https://fapi.binance.com"
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 CHAT = os.getenv("TELEGRAM_CHAT_ID", "")
 PERIOD = 900
+AUTO_LAST = {}
+ZONE_RECHECK_DELAY = 330  # allow the sampled five-minute reaction to be recorded
+
+def auto_ready(last, now):
+    return last is None or now-last >= PERIOD
+
+def zone_notice_symbols(notices):
+    return {symbol for notice in notices for symbol in SYMBOLS
+            if notice.splitlines() and symbol in notice.splitlines()[0].split()}
 
 def request(url, params=None, post=False):
     data = urllib.parse.urlencode(params or {}).encode()
@@ -284,7 +293,7 @@ def analyze(symbol, details=None):
     notes = live_insight.anomaly(symbol,rows,insight)
     out += market_insight.describe(insight)
     combined, combined_metrics = combined_scan.evaluate(symbol,sum(long),sum(short),flow,blocked=(side=="WAIT" and (max(sum(long),sum(short))==6 or bool(guard))))
-    brief = pair+" | "+stamp+"\n"+combined+"\nTREND6: "+("ЖДАТЬ" if side=="WAIT" else side+" (демо)")
+    brief = pair+" | "+stamp+"\n"+combined
     brief += f"\nЦена закрытия: {p:.8g} USDT"
     if side!="WAIT" and combined_metrics["combined_v1"]==(1 if side=="LONG" else -1):
         sign=1 if side=="LONG" else -1
@@ -303,7 +312,7 @@ def refresh_quality():
         lambda symbol,start,end: request(BASE+"/fapi/v1/klines",{"symbol":symbol,"interval":"1m","startTime":start,"endTime":end,"limit":1000}),
         SYMBOLS)
 
-def scan(report_all=False, selected=None, detailed=False):
+def scan(report_all=False, selected=None, detailed=False, event_symbols=()):
     try:
         for error in refresh_journal():
             print("Journal: "+error, flush=True)
@@ -322,16 +331,24 @@ def scan(report_all=False, selected=None, detailed=False):
             except (OSError, ValueError, orderflow.sqlite3.Error) as exc:
                 print("Observation store: "+type(exc).__name__,flush=True)
             notice=None
-            if CHAT and TOKEN and not report_all:
+            allowed=auto_ready(AUTO_LAST.get(symbol),time.monotonic())
+            combined_direction=details["flow"]["combined_v1"]
+            if CHAT and TOKEN and not report_all and allowed:
                 notice=live_insight.alert(symbol,stamp,details["notes"],details["brief"],
                                           details["candle_move"],details["volume_ratio"])
-            if CHAT and TOKEN and (report_all or side!="WAIT" or notice):
-                send(notice or (("ALMAR INTELLIGENCE 19.0 | ИССЛЕДОВАНИЕ\n\n"+msg+"\n\nСтратегия TREND 6 не прошла годовой тест. Только виртуальная проверка.") if detailed else details["brief"]))
-                if side != "WAIT":
-                    try:
-                        journal.register(symbol, side, stamp, details["ref"], details["risk"], strategy_id="trend6-v1")
-                    except (OSError, ValueError) as exc:
-                        print("Journal unavailable: "+type(exc).__name__, flush=True)
+            if CHAT and TOKEN and (report_all or (allowed and (combined_direction or notice or symbol in event_symbols))):
+                body=notice or (("ALMAR INTELLIGENCE 20.0 | ИССЛЕДОВАНИЕ\n\n"+msg+"\n\nСтратегия TREND 6 не прошла годовой тест. Только виртуальная проверка.") if detailed else details["brief"])
+                if not report_all and symbol in event_symbols and not notice:
+                    body="🔎 Проверка реакции на зону\n"+body
+                send(body)
+                if not report_all:
+                    AUTO_LAST[symbol]=time.monotonic()
+            # Continue the virtual TREND6 journal even when a notification is suppressed.
+            if CHAT and TOKEN and side != "WAIT":
+                try:
+                    journal.register(symbol, side, stamp, details["ref"], details["risk"], strategy_id="trend6-v1")
+                except (OSError, ValueError) as exc:
+                    print("Journal unavailable: "+type(exc).__name__, flush=True)
         except (RuntimeError,ValueError,KeyError,IndexError,TypeError) as exc:
             print(f"{symbol}: {type(exc).__name__}: {exc}", flush=True)
             if report_all and CHAT and TOKEN:
@@ -403,6 +420,8 @@ def main():
         adaptive_model.self_test()
         big_trades.self_test()
         combined_scan.self_test()
+        assert auto_ready(None,0) and auto_ready(0,900) and not auto_ready(0,899)
+        assert zone_notice_symbols(["🔎 BTCUSDT | 18:00","🔎 BTCUSDT | 18:01","🔎 TRUMPUSDT | 18:01","unknown"])==set(SYMBOLS)
         assert selected_pairs(["/scan","btc"])==["BTCUSDT"]
         assert selected_pairs(["/detail","TRUMP/USDT"])==["TRUMPUSDT"]
         brief=short_report("BTCUSDT","WAIT","12.12 20:00 UTC+5",100,1,[True]*5+[False],[False]*6,"","")
@@ -446,25 +465,30 @@ def main():
     except RuntimeError as exc:
         print("Telegram menu: "+str(exc),flush=True)
     try:
-        send("ALMAR INTELLIGENCE 19.0: команды доступны в меню Telegram. Ручной режим, стратегия экспериментальная.", {"remove_keyboard":True})
+        send("ALMAR INTELLIGENCE 20.0: команды доступны в меню Telegram. Ручной режим, стратегия экспериментальная.", {"remove_keyboard":True})
     except RuntimeError as exc:
         print("Startup notification: "+str(exc),flush=True)
     big_trades.start(lambda s: request(BASE+"/fapi/v1/openInterest",{"symbol":s}))
     live_insight.start()
     depth_monitor.start(lambda s: request(BASE+"/fapi/v1/depth",{"symbol":s,"limit":1000}),level_reactions.observe)
     next_scan=0
+    zone_due={}
     offset=0
     while True:
         try:
-            for notice in big_trades.drain()+level_reactions.drain():
-                try:
-                    send(notice)
-                except RuntimeError:
-                    print("Level notice unavailable",flush=True)
+            # Both monitors continue storing events; never push raw notices.
+            big_trades.drain()
             now=time.time()
+            for symbol in zone_notice_symbols(level_reactions.drain()):
+                zone_due[symbol]=now+ZONE_RECHECK_DELAY
+            due=[symbol for symbol,deadline in zone_due.items() if now>=deadline]
             if now>=next_scan:
                 next_scan=(math.floor(now/PERIOD)+1)*PERIOD+10
-                scan()
+                scan(event_symbols=due)
+            elif due:
+                scan(selected=due,event_symbols=due)
+            for symbol in due:
+                zone_due.pop(symbol,None)
             updates=telegram("getUpdates",{"offset":offset,"timeout":10,"allowed_updates":json.dumps(["message","callback_query"])})
             for update in updates:
                 offset=max(offset,update["update_id"]+1)
