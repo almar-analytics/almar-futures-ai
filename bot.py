@@ -257,7 +257,7 @@ def analyze(symbol, details=None):
     notes = live_insight.anomaly(symbol,rows,insight)
     out += market_insight.describe(insight)
     if details is not None:
-        details.update(ref=p, risk=1.5*a["atr"], long_score=sum(long), short_score=sum(short), flow={**flow, **extra, **insight}, notes=notes, brief=short_report(symbol,side,stamp,p,1.5*a["atr"],long,short,guard,trend))
+        details.update(ref=p, risk=1.5*a["atr"], long_score=sum(long), short_score=sum(short), flow={**flow, **extra, **insight}, notes=notes, candle_move=100*(p/float(rows[-1][1])-1), volume_ratio=insight["volume_ratio"], brief=short_report(symbol,side,stamp,p,1.5*a["atr"],long,short,guard,trend))
     return side,out,rows[-1][6]
 
 def refresh_journal():
@@ -285,15 +285,12 @@ def scan(report_all=False, selected=None, detailed=False):
                 learning.record(symbol)
             except (OSError, ValueError, orderflow.sqlite3.Error) as exc:
                 print("Observation store: "+type(exc).__name__,flush=True)
+            notice=None
             if CHAT and TOKEN and not report_all:
-                notice=live_insight.alert(symbol,stamp,details["notes"])
-                if notice:
-                    try:
-                        send(notice)
-                    except RuntimeError:
-                        print("Anomaly notification unavailable",flush=True)
-            if CHAT and TOKEN and (report_all or side!="WAIT"):
-                send(("ALMAR INTELLIGENCE 10.0 | ИССЛЕДОВАНИЕ\n\n"+msg+"\n\nСтратегия TREND 6 не прошла годовой тест. Только виртуальная проверка.") if detailed else details["brief"])
+                notice=live_insight.alert(symbol,stamp,details["notes"],details["brief"],
+                                          details["candle_move"],details["volume_ratio"])
+            if CHAT and TOKEN and (report_all or side!="WAIT" or notice):
+                send(notice or (("ALMAR INTELLIGENCE 10.1 | ИССЛЕДОВАНИЕ\n\n"+msg+"\n\nСтратегия TREND 6 не прошла годовой тест. Только виртуальная проверка.") if detailed else details["brief"]))
                 if side != "WAIT":
                     try:
                         journal.register(symbol, side, stamp, details["ref"], details["risk"], strategy_id="trend6-v1")
@@ -398,7 +395,7 @@ def main():
     except RuntimeError as exc:
         print("Telegram menu: "+str(exc),flush=True)
     try:
-        send("ALMAR INTELLIGENCE 10.0: команды доступны в меню Telegram. Ручной режим, стратегия экспериментальная.", {"remove_keyboard":True})
+        send("ALMAR INTELLIGENCE 10.1: команды доступны в меню Telegram. Ручной режим, стратегия экспериментальная.", {"remove_keyboard":True})
     except RuntimeError as exc:
         print("Startup notification: "+str(exc),flush=True)
     live_insight.start()
