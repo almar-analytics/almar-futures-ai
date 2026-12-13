@@ -131,7 +131,7 @@ def self_test():
     with TemporaryDirectory() as folder, patch.object(orderflow,"DB",Path(folder)/"adaptive.sqlite3"):
         raw={"regime":"возможный боковик","cvd1_pct":10}
         for i in range(31):
-            obs=i*60*review.MIN
+            obs=i*60*review.MIN+(review.MIN if i==30 else 0)
             orderflow.save("BTCUSDT",obs,100,2,1,"WAIT",raw,observed=obs)
         with closing(sqlite3.connect(orderflow.DB)) as db:
             learning.init(db)
@@ -139,14 +139,12 @@ def self_test():
                 obs=i*60*review.MIN
                 entry=review.entry_time(obs)
                 db.execute("INSERT INTO outcomes_v1 VALUES (?,?,?,?,?,?,?,?)",("BTCUSDT",obs//orderflow.STEP,60,entry,entry+60*review.MIN,100,101 if i%2 else 99,1 if i%2 else -1))
-            obs=30*60*review.MIN
+            obs=30*60*review.MIN+review.MIN
             entry=review.entry_time(obs)
             db.execute("INSERT INTO model_predictions_v1 VALUES (?,?,?,?,?,?,?,?,?)",("BTCUSDT",obs//orderflow.STEP,60,learning.MODEL,obs+1,entry,.6,60,1))
             db.commit()
-            assert len(local_training(db,"BTCUSDT",obs,"боковик"))==29
-            # Make last completed outcome available prior to the latest observation.
-            db.execute("UPDATE outcomes_v1 SET exit_ms=? WHERE entry_ms=?",(obs,review.entry_time(29*60*review.MIN)))
-            db.commit()
+            assert len(local_training(db,"BTCUSDT",obs-review.MIN,"боковик"))==29
+            assert len(local_training(db,"BTCUSDT",obs,"боковик"))==30
         record("BTCUSDT",now=obs+2)
         record("BTCUSDT",now=obs+3)
         with closing(sqlite3.connect(orderflow.DB)) as db:
