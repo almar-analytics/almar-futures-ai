@@ -16,6 +16,7 @@ import liquidity_map
 import level_reactions
 import regime_research
 import adaptive_model
+import big_trades
 import os
 import time
 import math
@@ -75,7 +76,7 @@ SECTIONS={
     "analysis":[[("📊 Подробный анализ","detail"),("⚡ Ликвидации","liquidations")],
                 [("🐋 Крупные заявки","whales"),("🗺 Карта заявок","liquidity")],
                 [("📰 Новости","news"),("🌡 Настроения BTC","sentiment")],
-                [("Связь BTC и TRUMP","correlation")]],
+                [("Связь BTC и TRUMP","correlation"),("Крупные сделки","bigtrades")]],
     "stats":[[("Точность направления","quality"),("Веса модели","weights")],
              [("Аномальные объёмы","anomalies"),("Реакции на зоны","levels")],
              [("Режимы рынка","regimes")]],
@@ -316,7 +317,7 @@ def scan(report_all=False, selected=None, detailed=False):
                 notice=live_insight.alert(symbol,stamp,details["notes"],details["brief"],
                                           details["candle_move"],details["volume_ratio"])
             if CHAT and TOKEN and (report_all or side!="WAIT" or notice):
-                send(notice or (("ALMAR INTELLIGENCE 17.0 | ИССЛЕДОВАНИЕ\n\n"+msg+"\n\nСтратегия TREND 6 не прошла годовой тест. Только виртуальная проверка.") if detailed else details["brief"]))
+                send(notice or (("ALMAR INTELLIGENCE 18.0 | ИССЛЕДОВАНИЕ\n\n"+msg+"\n\nСтратегия TREND 6 не прошла годовой тест. Только виртуальная проверка.") if detailed else details["brief"]))
                 if side != "WAIT":
                     try:
                         journal.register(symbol, side, stamp, details["ref"], details["risk"], strategy_id="trend6-v1")
@@ -391,6 +392,7 @@ def main():
         level_reactions.self_test()
         regime_research.self_test()
         adaptive_model.self_test()
+        big_trades.self_test()
         assert selected_pairs(["/scan","btc"])==["BTCUSDT"]
         assert selected_pairs(["/detail","TRUMP/USDT"])==["TRUMPUSDT"]
         brief=short_report("BTCUSDT","WAIT","12.12 20:00 UTC+5",100,1,[True]*5+[False],[False]*6,"","")
@@ -402,7 +404,7 @@ def main():
         assert callback_command("menu:detail")=="/detail"
         assert callback_command("menu:calc") is None
         assert callback_command("menu:unknown") is None
-        assert set(MENU_ACTIONS)=={"detail","liquidations","whales","liquidity","news","sentiment","correlation","quality","weights","anomalies","levels","learn","regimes","adaptive"}
+        assert set(MENU_ACTIONS)=={"detail","liquidations","whales","liquidity","news","sentiment","correlation","quality","weights","anomalies","levels","learn","regimes","adaptive","bigtrades"}
         for section in SECTIONS:
             assert all(callback_command(b["callback_data"]) for row in section_menu(section)["inline_keyboard"] for b in row)
         from unittest.mock import patch
@@ -422,7 +424,7 @@ def main():
             else:
                 raise AssertionError("Network error not handled")
             assert mock.call_count == 1
-        print("Indicator, calculator, journal, network, market context, order flow, forecast review, learning, market insight, live insight, volume research, news, depth monitor, liquidity map, level reactions, regime research and adaptive model smoke tests OK")
+        print("Indicator, calculator, journal, network, market context, order flow, forecast review, learning, market insight, live insight, volume research, news, depth monitor, liquidity map, level reactions, regime research, adaptive model and big trades smoke tests OK")
         return
     if args.once:
         scan(True)
@@ -434,16 +436,17 @@ def main():
     except RuntimeError as exc:
         print("Telegram menu: "+str(exc),flush=True)
     try:
-        send("ALMAR INTELLIGENCE 17.0: команды доступны в меню Telegram. Ручной режим, стратегия экспериментальная.", {"remove_keyboard":True})
+        send("ALMAR INTELLIGENCE 18.0: команды доступны в меню Telegram. Ручной режим, стратегия экспериментальная.", {"remove_keyboard":True})
     except RuntimeError as exc:
         print("Startup notification: "+str(exc),flush=True)
+    big_trades.start(lambda s: request(BASE+"/fapi/v1/openInterest",{"symbol":s}))
     live_insight.start()
     depth_monitor.start(lambda s: request(BASE+"/fapi/v1/depth",{"symbol":s,"limit":1000}),level_reactions.observe)
     next_scan=0
     offset=0
     while True:
         try:
-            for notice in level_reactions.drain():
+            for notice in big_trades.drain()+level_reactions.drain():
                 try:
                     send(notice)
                 except RuntimeError:
@@ -483,6 +486,11 @@ def main():
                 cmd=parts[0].split("@")[0] if parts else ""
                 if cmd=="/analysis":
                     send("📊 Аналитика рынка | выбери отчёт",section_menu("analysis"))
+                elif cmd=="/bigtrades":
+                    try:
+                        send(big_trades.report(selected_pairs(parts) or SYMBOLS))
+                    except (OSError, ValueError, orderflow.sqlite3.Error):
+                        send("История крупных сделок пока недоступна.")
                 elif cmd=="/adaptive":
                     try:
                         pairs=selected_pairs(parts) or SYMBOLS
