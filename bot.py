@@ -62,24 +62,32 @@ def telegram(method, params=None):
 
 def bot_commands():
     return [
-        {"command":"scan","description":"Короткий прогноз BTC и TRUMP"},
-        {"command":"detail","description":"Подробный анализ рынка"},
-        {"command":"calc","description":"Калькулятор сделки"},
-        {"command":"stats","description":"Статистика сигналов"},
-        {"command":"quality","description":"Проверка точности направления"},
-        {"command":"learn","description":"Обучение и проверка модели"},
-        {"command":"weights","description":"Веса индикаторов модели"},
-        {"command":"correlation","description":"Связь BTC и TRUMP"},
-        {"command":"forecast","description":"Прогноз обучаемой модели"},
-        {"command":"liquidations","description":"Ликвидации LONG и SHORT"},
-        {"command":"anomalies","description":"Результаты после аномальных объёмов"},
-        {"command":"news","description":"Последние новости крипторынка"},
-        {"command":"sentiment","description":"Индекс страха и жадности BTC"},
-        {"command":"whales","description":"Крупные уровни и активность сделок"},
-        {"command":"liquidity","description":"Карта видимых зон ликвидности"},
-        {"command":"levels","description":"Статистика реакций на крупные зоны"},
-        {"command":"start","description":"Главное меню"}
+        {"command":"scan","description":"LONG / SHORT / ЖДАТЬ"},
+        {"command":"forecast","description":"Прогноз и обучение ИИ"},
+        {"command":"analysis","description":"Аналитика рынка"},
+        {"command":"stats","description":"Статистика эффективности"},
+        {"command":"calc","description":"Калькулятор сделки"}
     ]
+
+SECTIONS={
+    "analysis":[[("📊 Подробный анализ","detail"),("⚡ Ликвидации","liquidations")],
+                [("🐋 Крупные заявки","whales"),("🗺 Карта заявок","liquidity")],
+                [("📰 Новости","news"),("🌡 Настроения BTC","sentiment")],
+                [("Связь BTC и TRUMP","correlation")]],
+    "stats":[[("Точность направления","quality"),("Веса модели","weights")],
+             [("Аномальные объёмы","anomalies"),("Реакции на зоны","levels")]],
+    "forecast":[[("Обучение ИИ","learn"),("Веса модели","weights")]],
+}
+MENU_ACTIONS={command for rows in SECTIONS.values() for row in rows for _,command in row}
+
+def section_menu(section):
+    return {"inline_keyboard":[[{"text":label,"callback_data":"menu:"+command} for label,command in row]
+                               for row in SECTIONS[section]]}
+
+def callback_command(data):
+    if isinstance(data,str) and data.startswith("menu:") and data[5:] in MENU_ACTIONS:
+        return "/"+data[5:]
+    return None
 
 def setup_menu():
     telegram("setMyCommands", {"commands":json.dumps(bot_commands(),ensure_ascii=False)})
@@ -303,7 +311,7 @@ def scan(report_all=False, selected=None, detailed=False):
                 notice=live_insight.alert(symbol,stamp,details["notes"],details["brief"],
                                           details["candle_move"],details["volume_ratio"])
             if CHAT and TOKEN and (report_all or side!="WAIT" or notice):
-                send(notice or (("ALMAR INTELLIGENCE 15.0 | ИССЛЕДОВАНИЕ\n\n"+msg+"\n\nСтратегия TREND 6 не прошла годовой тест. Только виртуальная проверка.") if detailed else details["brief"]))
+                send(notice or (("ALMAR INTELLIGENCE 15.1 | ИССЛЕДОВАНИЕ\n\n"+msg+"\n\nСтратегия TREND 6 не прошла годовой тест. Только виртуальная проверка.") if detailed else details["brief"]))
                 if side != "WAIT":
                     try:
                         journal.register(symbol, side, stamp, details["ref"], details["risk"], strategy_id="trend6-v1")
@@ -383,7 +391,13 @@ def main():
         brief=short_report("BTCUSDT","SHORT","12.12 20:00 UTC+5",100,1,[False]*6,[True]*6,"","")
         assert "Стоп (SL): 101" in brief and "Цель (TP1): 98" in brief
         assert "Только демо" in brief
-        assert [x["command"] for x in bot_commands()]==["scan","detail","calc","stats","quality","learn","weights","correlation","forecast","liquidations","anomalies","news","sentiment","whales","liquidity","levels","start"]
+        assert [x["command"] for x in bot_commands()]==["scan","forecast","analysis","stats","calc"]
+        assert callback_command("menu:detail")=="/detail"
+        assert callback_command("menu:calc") is None
+        assert callback_command("menu:unknown") is None
+        assert set(MENU_ACTIONS)=={"detail","liquidations","whales","liquidity","news","sentiment","correlation","quality","weights","anomalies","levels","learn"}
+        for section in SECTIONS:
+            assert all(callback_command(b["callback_data"]) for row in section_menu(section)["inline_keyboard"] for b in row)
         from unittest.mock import patch
         with patch("urllib.request.urlopen", side_effect=http.client.RemoteDisconnected("test")) as mock, patch("time.sleep"):
             try:
@@ -413,7 +427,7 @@ def main():
     except RuntimeError as exc:
         print("Telegram menu: "+str(exc),flush=True)
     try:
-        send("ALMAR INTELLIGENCE 15.0: команды доступны в меню Telegram. Ручной режим, стратегия экспериментальная.", {"remove_keyboard":True})
+        send("ALMAR INTELLIGENCE 15.1: команды доступны в меню Telegram. Ручной режим, стратегия экспериментальная.", {"remove_keyboard":True})
     except RuntimeError as exc:
         print("Startup notification: "+str(exc),flush=True)
     live_insight.start()
@@ -443,11 +457,15 @@ def main():
                     allowed={s.strip().upper() for s in SYMBOLS}
                     if data.startswith("scan:") and data[5:] in allowed:
                         scan(True,[data[5:]])
-                    continue
-                msg=update.get("message",{})
-                if str(msg.get("chat",{}).get("id"))!=CHAT:
-                    continue
-                raw=msg.get("text","").strip()
+                        continue
+                    raw=callback_command(data)
+                    if raw is None:
+                        continue
+                else:
+                    msg=update.get("message",{})
+                    if str(msg.get("chat",{}).get("id"))!=CHAT:
+                        continue
+                    raw=msg.get("text","").strip()
                 allowed={s.strip().upper() for s in SYMBOLS}
                 candidate=raw.replace("/","").upper()
                 if candidate in allowed:
@@ -456,7 +474,9 @@ def main():
                 raw={"Анализ всех монет":"/scan","Статистика":"/stats","Калькулятор":"/calc","Помощь":"/start"}.get(raw,raw)
                 parts=raw.split()
                 cmd=parts[0].split("@")[0] if parts else ""
-                if cmd=="/levels":
+                if cmd=="/analysis":
+                    send("📊 Аналитика рынка | выбери отчёт",section_menu("analysis"))
+                elif cmd=="/levels":
                     try:
                         send(level_reactions.report(selected_pairs(parts) or SYMBOLS))
                     except (OSError, ValueError, orderflow.sqlite3.Error):
@@ -496,7 +516,7 @@ def main():
                         send("Исследование объёмов недоступно. Проверь /learn или повтори запрос.")
                 elif cmd=="/forecast":
                     try:
-                        send(live_insight.forecast(selected_pairs(parts) or SYMBOLS))
+                        send(live_insight.forecast(selected_pairs(parts) or SYMBOLS),section_menu("forecast"))
                     except (OSError, ValueError, orderflow.sqlite3.Error):
                         send("Прогноз пока недоступен.")
                 elif cmd=="/liquidations":
@@ -527,7 +547,7 @@ def main():
                         send("Проверка направления пока недоступна. Проверь журнал программы.")
                 elif cmd=="/stats":
                     try:
-                        send(journal.summary(refresh_journal())+"\n\n"+orderflow.count_report())
+                        send(journal.summary(refresh_journal())+"\n\n"+orderflow.count_report(),section_menu("stats"))
                     except (OSError, ValueError, orderflow.sqlite3.Error) as exc:
                         send("Журнал пока недоступен. Проверь лог программы.")
                 elif cmd=="/calc":
@@ -543,7 +563,7 @@ def main():
                     else:
                         scan(True,pairs,detailed=(cmd=="/detail"))
                 elif cmd=="/start":
-                    send("Меню: /scan — короткий прогноз; /detail — подробный анализ; /calc — калькулятор; /stats — статистика; /quality — проверка направления; /learn — обучение модели; /weights — веса; /correlation — связь монет; /forecast — прогноз модели; /liquidations — ликвидации; /anomalies — исследование объёмов; /news — новости; /sentiment — настроения BTC; /whales — крупные уровни; /liquidity — карта заявок; /levels — реакции цены; /start — помощь. Проверка каждые 15 минут. Бот не открывает сделки.", {"remove_keyboard":True})
+                    send("ALMAR | 5 основных команд:\n/scan — короткий анализ\n/forecast — прогноз и обучение ИИ\n/analysis — аналитика рынка\n/stats — статистика\n/calc — калькулятор сделки\n\nПодробные отчёты доступны кнопками. Старые команды работают вручную. Бот не открывает сделки.", {"remove_keyboard":True})
         except RuntimeError as exc:
             print(str(exc),flush=True)
             time.sleep(10)
