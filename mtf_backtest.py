@@ -80,8 +80,10 @@ def simulate(data,mid,high,start,end,fee,slip):
         r=data[i];ts=int(r[6])+1
         if ts<start: i+=1;continue
         if ts+HOLD*M5>end: break
-        while j+1<len(mid) and mid[j+1][6]<ts:j+=1
-        while k+1<len(high) and high[k+1][6]<ts:k+=1
+        # Direction and zone must already be known before the reaction candle opens.
+        opened=int(r[0])
+        while j+1<len(mid) and mid[j+1][6]<opened:j+=1
+        while k+1<len(high) and high[k+1][6]<opened:k+=1
         if j<4 or k<299 or not trends[k]: i+=1;continue
         side=trends[k]
         if cached!=(j,side):
