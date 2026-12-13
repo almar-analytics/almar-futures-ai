@@ -53,12 +53,12 @@ def describe(symbol,history,now):
             lines.append("  Нет видимых уровней в пределах 1%.")
         for low,high,value,distance in found:
             price=f"{float(low):.8g}" if low==high else f"{float(low):.8g}–{float(high):.8g}"
-            msg=f"  {price} | ~{value:,.0f} USDT | {distance:.3f}% от середины"
+            msg=f"  {price} | ~{value:,.0f} USDT | {distance:.5f}% от середины"
             prev=previous_value(history[:-1],side,low,high,row["ts"])
             if prev is not None:
                 old,age=prev
                 if old>0:
-                    msg+=f" | объём {(value/old-1)*100:+.0f}% за {age} сек."
+                    msg+=f" | объём {(value/old-1)*100:+.2f}% за {age} сек."
                 else:
                     msg+=f" | в снимке {age} сек. назад объём 0"
             lines.append(msg)
@@ -81,5 +81,5 @@ def self_test():
     assert math.isclose(z[0][2],999.78)
     assert previous_value([first],"bids",D("99.97"),D("99.99"),31000)[1]==30
     assert previous_value([first],"bids",D("99.8"),D("99.99"),31000) is None
-    assert "+100%" in describe("BTCUSDT",[first,last],31000)
+    assert "+100.00%" in describe("BTCUSDT",[first,last],31000)
     assert "Нет свежего" in describe("BTCUSDT",[last],200000)
