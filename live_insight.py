@@ -9,6 +9,7 @@ from contextlib import closing
 from datetime import datetime, timezone, timedelta
 import learning
 import big_trades
+import risk_alerts
 import orderflow
 import forecast_review
 
@@ -38,6 +39,8 @@ def on_message(ws,message):
     try:
         d=json.loads(message)["data"]
         now=int(time.time()*1000)
+        if d.get("e")=="markPriceUpdate":
+            risk_alerts.observe(d,now)
         if d.get("e")=="aggTrade":
             big_trades.observe(d,now)
             return
@@ -56,6 +59,7 @@ def opened(ws):
     with LOCK:
         STATE.update(connected=True,since=int(time.time()*1000),heartbeat={},status="подключён")
 def closed(ws,*args):
+    risk_alerts.reset()
     with LOCK:
         STATE.update(connected=False,status="переподключение",heartbeat={})
 def run_stream():
