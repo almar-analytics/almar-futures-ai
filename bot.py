@@ -18,6 +18,7 @@ import regime_research
 import adaptive_model
 import big_trades
 import combined_scan
+import risk_alerts
 import os
 import time
 import math
@@ -344,7 +345,7 @@ def scan(report_all=False, selected=None, detailed=False, event_symbols=()):
                 notice=live_insight.alert(symbol,stamp,details["notes"],details["brief"],
                                           details["candle_move"],details["volume_ratio"])
             if CHAT and TOKEN and (report_all or allowed):
-                body=notice or (("ALMAR INTELLIGENCE 20.1 | ИССЛЕДОВАНИЕ\n\n"+msg+"\n\nСтратегия TREND 6 не прошла годовой тест. Только виртуальная проверка.") if detailed else details["brief"])
+                body=notice or (("ALMAR INTELLIGENCE 20.2 | ИССЛЕДОВАНИЕ\n\n"+msg+"\n\nСтратегия TREND 6 не прошла годовой тест. Только виртуальная проверка.") if detailed else details["brief"])
                 if not report_all and symbol in event_symbols and not notice:
                     body="🔎 Проверка реакции на зону\n"+body
                 send(body)
@@ -428,6 +429,7 @@ def main():
         adaptive_model.self_test()
         big_trades.self_test()
         combined_scan.self_test()
+        risk_alerts.self_test()
         assert auto_ready(None,0) and auto_ready(0,900) and not auto_ready(0,899)
         assert not should_notify(0,None,None,0)
         assert should_notify(1,None,None,0)
@@ -467,7 +469,7 @@ def main():
             else:
                 raise AssertionError("Network error not handled")
             assert mock.call_count == 1
-        print("Indicator, calculator, journal, network, market context, order flow, forecast review, learning, market insight, live insight, volume research, news, depth monitor, liquidity map, level reactions, regime research, adaptive model, big trades and combined scan smoke tests OK")
+        print("Indicator, calculator, journal, network, market context, order flow, forecast review, learning, market insight, live insight, volume research, news, depth monitor, liquidity map, level reactions, regime research, adaptive model, big trades, combined scan and risk alert smoke tests OK")
         return
     if args.once:
         scan(True)
@@ -479,10 +481,11 @@ def main():
     except RuntimeError as exc:
         print("Telegram menu: "+str(exc),flush=True)
     try:
-        send("ALMAR INTELLIGENCE 20.1: команды доступны в меню Telegram. Ручной режим, стратегия экспериментальная.", {"remove_keyboard":True})
+        send("ALMAR INTELLIGENCE 20.2: команды доступны в меню Telegram. Ручной режим, стратегия экспериментальная.", {"remove_keyboard":True})
     except RuntimeError as exc:
         print("Startup notification: "+str(exc),flush=True)
     big_trades.start(lambda s: request(BASE+"/fapi/v1/openInterest",{"symbol":s}))
+    risk_alerts.start(send)
     live_insight.start()
     depth_monitor.start(lambda s: request(BASE+"/fapi/v1/depth",{"symbol":s,"limit":1000}),level_reactions.observe)
     next_scan=0
@@ -534,6 +537,8 @@ def main():
                 cmd=parts[0].split("@")[0] if parts else ""
                 if cmd=="/analysis":
                     send("📊 Аналитика рынка | выбери отчёт",section_menu("analysis"))
+                elif cmd=="/risk":
+                    send(risk_alerts.report())
                 elif cmd=="/bigtrades":
                     try:
                         send(big_trades.report(selected_pairs(parts) or SYMBOLS))
